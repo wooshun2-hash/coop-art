@@ -1,0 +1,17 @@
+{
+  "name": "coop-art",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "check": "tsc --noEmit",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute coop-art --local --file=schema.sql",
+    "db:init:remote": "wrangler d1 execute coop-art --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250404.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.50.0"
+  }
+}
