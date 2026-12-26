@@ -69,6 +69,10 @@ export default {
       return serveAsset(request, env, "/index.html");
     }
 
+    if (path === "/en" || path === "/en/" || path === "/en/index.html") {
+      return serveAsset(request, env, "/en/index.html");
+    }
+
     return env.ASSETS.fetch(request);
   },
 };

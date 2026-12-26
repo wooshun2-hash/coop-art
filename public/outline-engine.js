@@ -294,9 +294,16 @@
 
     const isLowResUpscaled = interiorNoise < 0.75 && veryFlatRatio > 0.45;
 
+    const isEn = typeof document !== "undefined" && document.documentElement?.lang === "en";
     return {
       kind: isIllustration ? "illustration" : "photo",
-      label: isIllustration ? "일러스트·선화 자동 감지" : "사진·명화 자동 감지",
+      label: isIllustration
+        ? isEn
+          ? "Illustration detected"
+          : "일러스트·선화 자동 감지"
+        : isEn
+        ? "Photo / painting detected"
+        : "사진·명화 자동 감지",
       isLowResUpscaled,
       interiorNoise,
       veryFlatRatio,
@@ -539,12 +546,17 @@
     const { score: valleyScore } = computeMultiScaleValley(V, w, h, rFine, rMed);
     const detected = classifyImage(Y, C1, C2, valleyScore, w, h);
 
+    const isEn = typeof document !== "undefined" && document.documentElement?.lang === "en";
     const effectiveKind = sourceType === "auto" ? detected.kind : sourceType;
     const effectiveLabel =
       sourceType === "illustration"
-        ? "선화·일러스트 모드"
+        ? isEn
+          ? "Illustration mode"
+          : "선화·일러스트 모드"
         : sourceType === "photo"
-        ? "사진·명화 모드"
+        ? isEn
+          ? "Photo / painting mode"
+          : "사진·명화 모드"
         : detected.label;
 
     let lines;

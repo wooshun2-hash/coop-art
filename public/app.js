@@ -2,6 +2,8 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
+  const IS_EN = document.documentElement.lang === "en";
+  const t = (ko, en) => (IS_EN ? en : ko);
 
   const DEFAULT_SETTINGS = {
     preset: "auto",     // "auto" | "simple" | "detail"
@@ -111,7 +113,7 @@
     const res = await fetch(path, { ...opts, headers, credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(data.error || `요청 처리 중 오류가 발생했습니다 (${res.status})`);
+      const err = new Error(data.error || t(`요청 처리 중 오류가 발생했습니다 (${res.status})`, `Request failed (${res.status})`));
       err.status = res.status;
       throw err;
     }
@@ -120,16 +122,18 @@
 
   function getAuthUrls() {
     const back = encodeURIComponent(location.origin + location.pathname + location.search);
+    const langParam = IS_EN ? "&lang=en" : "";
     let authOrigin = "https://auth.chubbyedu.com";
     try {
       authOrigin = new URL(state.links.login).origin;
     } catch {}
+    const baseHub = (state.links.hub || "https://chubbyedu.com/").replace(/\/$/, "");
     return {
-      login: `${state.links.login}?return=${back}`,
-      google: `${state.links.google}?direct=1&return=${back}`,
-      signup: `${authOrigin}/signup?return=${back}`,
+      login: `${state.links.login}?return=${back}${langParam}`,
+      google: `${state.links.google}?direct=1&return=${back}${langParam}`,
+      signup: `${authOrigin}/signup?return=${back}${langParam}`,
       account: state.links.account,
-      hub: state.links.hub || "https://chubbyedu.com/",
+      hub: IS_EN ? `${baseHub}/en/` : `${baseHub}/`,
     };
   }
 
@@ -144,18 +148,18 @@
 
     const authArea = $("auth-area");
     if (state.user) {
-      const initial = (state.user.name || state.user.email || "선").trim().charAt(0).toUpperCase();
+      const initial = (state.user.name || state.user.email || (IS_EN ? "T" : "선")).trim().charAt(0).toUpperCase();
       authArea.innerHTML = `
         <div class="auth-chip">
           <span class="auth-avatar" aria-hidden="true">${esc(initial)}</span>
           <a class="auth-name" href="${esc(urls.account)}" target="_blank" rel="noopener" title="${esc(state.user.email)}">${esc(state.user.name || state.user.email)}</a>
-          <button id="btn-logout" class="auth-logout-btn" type="button">로그아웃</button>
+          <button id="btn-logout" class="auth-logout-btn" type="button">${t("로그아웃", "Sign out")}</button>
         </div>`;
       $("btn-logout").onclick = handleLogout;
       $("archive-guest-view").hidden = true;
       $("archive-user-view").hidden = false;
     } else {
-      authArea.innerHTML = `<a class="btn" href="${esc(urls.login)}">ChubbyEdu 로그인</a>`;
+      authArea.innerHTML = `<a class="btn" href="${esc(urls.login)}">${t("ChubbyEdu 로그인", "Sign in")}</a>`;
       $("archive-guest-view").hidden = false;
       $("archive-user-view").hidden = true;
     }
@@ -185,7 +189,7 @@
       state.activeDesignId = null;
       updateAuthUI();
       renderDesignsList();
-      showToast("ChubbyEdu 로그아웃되었습니다.");
+      showToast(t("ChubbyEdu 로그아웃되었습니다.", "Signed out of ChubbyEdu."));
     } catch (err) {
       showToast(err.message, "err");
     }
@@ -199,23 +203,23 @@
   function updateSaveBadge() {
     const badge = $("save-badge");
     if (!state.sourceCanvas) {
-      badge.textContent = "이미지 없음";
+      badge.textContent = t("이미지 없음", "No image");
       badge.className = "save-badge";
       return;
     }
     if (!state.user) {
-      badge.textContent = "로그인 시 저장";
+      badge.textContent = t("로그인 시 저장", "Sign in to save");
       badge.className = "save-badge";
       return;
     }
     if (state.activeDesignId && !state.dirty) {
-      badge.textContent = "저장됨";
+      badge.textContent = t("저장됨", "Saved");
       badge.className = "save-badge saved";
     } else if (state.activeDesignId && state.dirty) {
-      badge.textContent = "수정됨";
+      badge.textContent = t("수정됨", "Modified");
       badge.className = "save-badge";
     } else {
-      badge.textContent = "미저장";
+      badge.textContent = t("미저장", "Unsaved");
       badge.className = "save-badge";
     }
   }
@@ -278,27 +282,34 @@
     const zipBtn = $("btn-download-zip");
     const extraBtn = $("btn-download-outline");
     if (isColor) {
-      printBtn.textContent = "원본 컬러 분할 인쇄 / PDF";
+      printBtn.textContent = t("원본 컬러 분할 인쇄 / PDF", "Print / Save Color Split PDF");
       printBtn.className = "btn btn-pri btn-lg btn-block";
-      zipBtn.textContent = "컬러 조각 ZIP";
-      extraBtn.textContent = "미니 참고카드 (4장/A4)";
-      extraBtn.title = "A4 한 장에 4조각씩 잘라 쓰는 미니 컬러 참고카드로 인쇄합니다";
+      zipBtn.textContent = t("컬러 조각 ZIP", "Color Tiles ZIP");
+      extraBtn.textContent = t("미니 참고카드 (4장/A4)", "Mini Color Cards (4/A4)");
+      extraBtn.title = t(
+        "A4 한 장에 4조각씩 잘라 쓰는 미니 컬러 참고카드로 인쇄합니다",
+        "Print 4 cuttable numbered color reference cards per A4 page to save ink"
+      );
     } else {
-      printBtn.textContent = "전체 도안 인쇄 / PDF 저장";
+      printBtn.textContent = t("전체 도안 인쇄 / PDF 저장", "Print / Save All Outlines PDF");
       printBtn.className = "btn btn-accent btn-lg btn-block";
-      zipBtn.textContent = "도안 조각 ZIP";
-      extraBtn.textContent = "전체 도안 PNG";
-      extraBtn.title = "분할되지 않은 전체 테두리선 도안을 PNG로 저장합니다";
+      zipBtn.textContent = t("도안 조각 ZIP", "Outline Tiles ZIP");
+      extraBtn.textContent = t("전체 도안 PNG", "Full Outline PNG");
+      extraBtn.title = t(
+        "분할되지 않은 전체 테두리선 도안을 PNG로 저장합니다",
+        "Download the unsplit full-page outline image as PNG"
+      );
     }
   }
 
   function formatFineDetail(v) {
-    if (v === 0) return "기본";
-    return v > 0 ? `+${v} (더 진하게)` : `${v} (더 단순하게)`;
+    if (v === 0) return t("기본", "Default");
+    return v > 0 ? t(`+${v} (더 진하게)`, `+${v} (More lines)`) : t(`${v} (더 단순하게)`, `${v} (Simpler)`);
   }
 
   function formatCleanLevel(v) {
-    return ["기본", "약간 강하게", "강하게", "최대"][v] || "기본";
+    const arr = IS_EN ? ["Default", "Mild", "Strong", "Max"] : ["기본", "약간 강하게", "강하게", "최대"];
+    return arr[v] || arr[0];
   }
 
   function syncSettingsToInputs() {
@@ -350,9 +361,12 @@
 
   function updateMetricsUI() {
     const m = MuralPrinter.computeMuralMetrics(state.settings);
-    $("metric-grid").textContent = `${m.rows}×${m.cols} (${m.totalPieces}조각)`;
-    $("metric-size").textContent = `약 ${m.totalWidthCm}cm × ${m.totalHeightCm}cm`;
-    $("stat-summary").textContent = `${m.totalPieces}조각 · 약 ${Math.round(Number(m.totalWidthCm))}×${Math.round(Number(m.totalHeightCm))}cm`;
+    $("metric-grid").textContent = t(`${m.rows}×${m.cols} (${m.totalPieces}조각)`, `${m.rows}×${m.cols} (${m.totalPieces} pcs)`);
+    $("metric-size").textContent = t(`약 ${m.totalWidthCm}cm × ${m.totalHeightCm}cm`, `~${m.totalWidthCm}cm × ${m.totalHeightCm}cm`);
+    $("stat-summary").textContent = t(
+      `${m.totalPieces}조각 · 약 ${Math.round(Number(m.totalWidthCm))}×${Math.round(Number(m.totalHeightCm))}cm`,
+      `${m.totalPieces} pcs · ~${Math.round(Number(m.totalWidthCm))}×${Math.round(Number(m.totalHeightCm))}cm`
+    );
 
     if (state.lastAnalysis) {
       $("metric-detect-wrap").hidden = false;
@@ -360,7 +374,7 @@
       $("detect-hint").textContent = state.lastAnalysis.label;
     } else {
       $("metric-detect-wrap").hidden = true;
-      $("detect-hint").textContent = "자동 최적화 적용";
+      $("detect-hint").textContent = t("자동 최적화 적용", "Auto optimized");
     }
 
     if (state.selectedTile) {
@@ -384,8 +398,12 @@
       state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
     );
     const isColor = state.viewMode === "source-grid";
-    $("selected-tile-label").textContent = isColor ? `선택 조각: ${lbl} (컬러)` : `선택 조각: ${lbl}`;
-    $("btn-print-tile").textContent = isColor ? "이 조각 컬러 인쇄" : "이 조각만 인쇄";
+    $("selected-tile-label").textContent = isColor
+      ? t(`선택 조각: ${lbl} (컬러)`, `Selected: ${lbl} (Color)`)
+      : t(`선택 조각: ${lbl}`, `Selected: ${lbl}`);
+    $("btn-print-tile").textContent = isColor
+      ? t("이 조각 컬러 인쇄", "Print color tile")
+      : t("이 조각만 인쇄", "Print tile");
     bar.hidden = false;
   }
 
@@ -648,7 +666,7 @@
   }
 
   function updateBoardUI() {
-    const titleText = ($("design-title").value || "").trim() || "협동화 도안";
+    const titleText = ($("design-title").value || "").trim() || t("협동화 도안", "Class Mural");
     const m = MuralPrinter.computeMuralMetrics(state.settings);
     $("board-title").textContent = `${titleText} (${m.rows}×${m.cols})`;
 
@@ -668,14 +686,20 @@
         m.cols,
         state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
       );
-      $("board-hint").textContent = `확대 중: ${lbl} · 화면을 클릭하거나 방향키로 이동 · ESC로 전체 보기`;
+      $("board-hint").textContent = t(
+        `확대 중: ${lbl} · 화면을 클릭하거나 방향키로 이동 · ESC로 전체 보기`,
+        `Zoomed: ${lbl} · Click or use arrow keys to move · Press ESC for full grid`
+      );
       backBtn.hidden = false;
     } else {
-      $("board-hint").textContent = "원하는 조각을 클릭하면 그 조각만 화면 가득 크게 확대됩니다";
+      $("board-hint").textContent = t(
+        "원하는 조각을 클릭하면 그 조각만 화면 가득 크게 확대됩니다",
+        "Click any tile to zoom in full-screen for students"
+      );
       backBtn.hidden = true;
     }
 
-    $("btn-board-fs").textContent = document.fullscreenElement ? "창 크기" : "전체화면";
+    $("btn-board-fs").textContent = document.fullscreenElement ? t("창 크기", "Exit Fullscreen") : t("전체화면", "Fullscreen");
   }
 
   function renderBoardCanvas() {
@@ -734,7 +758,7 @@
           m.cols,
           state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
         );
-        const badgeText = `${lbl}  ▲ 위`;
+        const badgeText = IS_EN ? `${lbl}  ▲ UP` : `${lbl}  ▲ 위`;
         const fs = Math.max(16, Math.min(28, Math.round(Math.min(cssW, cssH) * 0.05)));
         ctx.font = `800 ${fs}px "Pretendard", "Noto Sans KR", sans-serif`;
         ctx.textAlign = "left";
@@ -962,7 +986,7 @@
     if (state.workOutlineCanvas) {
       renderDisplayCanvas();
       markDirty();
-      if (!silent) showToast("도안 크기와 위치를 원래대로 맞췄습니다.");
+      if (!silent) showToast(t("도안 크기와 위치를 원래대로 맞췄습니다.", "Reset image scale and position."));
     }
   }
 
@@ -1106,21 +1130,23 @@
     rebuildSourceAndOutline(false);
     markDirty();
     showToast(
-      state.lastAnalysis ? `${state.lastAnalysis.label} · 도안을 깔끔하게 추출했어요.` : "테두리선 도안을 추출했습니다.",
+      state.lastAnalysis
+        ? t(`${state.lastAnalysis.label} · 도안을 깔끔하게 추출했어요.`, `${state.lastAnalysis.label} · Outline extracted cleanly.`)
+        : t("테두리선 도안을 추출했습니다.", "Outline extracted."),
       "ok"
     );
   }
 
   function handleFile(file) {
     if (!file || !file.type.startsWith("image/")) {
-      showToast("이미지 파일(PNG, JPG, WebP 등)만 불러올 수 있습니다.", "err");
+      showToast(t("이미지 파일(PNG, JPG, WebP 등)만 불러올 수 있습니다.", "Please choose an image file (PNG, JPG, WebP)."), "err");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => loadImageFromElement(img, file.name);
-      img.onerror = () => showToast("이미지를 읽지 못했습니다. 다른 파일로 시도해 주세요.", "err");
+      img.onerror = () => showToast(t("이미지를 읽지 못했습니다. 다른 파일로 시도해 주세요.", "Could not read this image. Please try another file."), "err");
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
@@ -1183,7 +1209,10 @@
     const list = $("designs-list");
 
     if (!state.designs.length) {
-      list.innerHTML = `<div class="archive-empty">아직 저장된 도안이 없습니다.<br>이미지를 변환한 뒤 상단의 <b>도안 저장</b> 버튼을 눌러 보관해 보세요.</div>`;
+      list.innerHTML = `<div class="archive-empty">${t(
+        "아직 저장된 도안이 없습니다.<br>이미지를 변환한 뒤 상단의 <b>도안 저장</b> 버튼을 눌러 보관해 보세요.",
+        "No saved murals yet.<br>Upload an image and click <b>Save Mural</b> at the top to keep it here."
+      )}</div>`;
       return;
     }
 
@@ -1191,13 +1220,13 @@
       .map(
         (d) => `
       <article class="design-item ${d.id === state.activeDesignId ? "current" : ""}" data-id="${esc(d.id)}">
-        <img class="design-thumb" src="${esc(d.thumbImage)}" alt="${esc(d.title)} 미리보기">
+        <img class="design-thumb" src="${esc(d.thumbImage)}" alt="${esc(d.title)} ${t("미리보기", "preview")}">
         <div class="design-info">
           <h3 class="design-item-title" title="${esc(d.title)}">${esc(d.title)}</h3>
-          <div class="design-item-meta">${d.rows}×${d.cols} (${d.rows * d.cols}조각) · ${esc(formatDate(d.updatedAt))}</div>
+          <div class="design-item-meta">${d.rows}×${d.cols} (${d.rows * d.cols}${t("조각", " pcs")}) · ${esc(formatDate(d.updatedAt))}</div>
           <div class="design-item-actions">
-            <button class="btn btn-sm btn-pri" type="button" data-action="load" data-id="${esc(d.id)}">불러오기</button>
-            <button class="btn btn-sm btn-danger" type="button" data-action="delete" data-id="${esc(d.id)}">삭제</button>
+            <button class="btn btn-sm btn-pri" type="button" data-action="load" data-id="${esc(d.id)}">${t("불러오기", "Open")}</button>
+            <button class="btn btn-sm btn-danger" type="button" data-action="delete" data-id="${esc(d.id)}">${t("삭제", "Delete")}</button>
           </div>
         </div>
       </article>`
@@ -1207,7 +1236,7 @@
 
   async function saveCurrentDesign(forceNew) {
     if (!state.sourceCanvas || !state.workOutlineCanvas) {
-      showToast("먼저 이미지를 불러와 도안을 만들어 주세요.", "err");
+      showToast(t("먼저 이미지를 불러와 도안을 만들어 주세요.", "Please upload an image first."), "err");
       return;
     }
     if (!state.user) {
@@ -1215,12 +1244,12 @@
       return;
     }
 
-    const title = ($("design-title").value || "").trim() || "새 협동화 도안";
+    const title = ($("design-title").value || "").trim() || t("새 협동화 도안", "New Class Mural");
     $("design-title").value = title;
 
     const saveBtns = [$("btn-save-top"), $("btn-save-current"), $("btn-save-as-new")];
     saveBtns.forEach((b) => (b.disabled = true));
-    $("save-badge").textContent = "저장 중...";
+    $("save-badge").textContent = t("저장 중...", "Saving...");
 
     try {
       const { sourceImage, outlineImage, thumbImage } = encodeForSave();
@@ -1243,7 +1272,12 @@
       state.dirty = false;
       await loadDesignsList();
       updateSaveBadge();
-      showToast(isUpdate ? "도안 변경 사항을 저장했습니다." : "내 도안 보관함에 저장했습니다.", "ok");
+      showToast(
+        isUpdate
+          ? t("도안 변경 사항을 저장했습니다.", "Saved mural changes.")
+          : t("내 도안 보관함에 저장했습니다.", "Saved to your mural library."),
+        "ok"
+      );
     } catch (err) {
       showToast(err.message, "err");
       updateSaveBadge();
@@ -1263,7 +1297,7 @@
 
   async function loadSavedDesign(id) {
     try {
-      showToast("저장된 도안을 불러오는 중...");
+      showToast(t("저장된 도안을 불러오는 중...", "Loading saved mural..."));
       const data = await apiFetch(`/api/designs/${id}`);
       const d = data.design;
 
@@ -1310,7 +1344,7 @@
       renderDisplayCanvas();
       renderDesignsList();
       switchTab("studio");
-      showToast(`'${d.title}' 도안을 불러왔습니다.`, "ok");
+      showToast(t(`'${d.title}' 도안을 불러왔습니다.`, `Loaded '${d.title}'.`), "ok");
     } catch (err) {
       showToast(err.message, "err");
     }
@@ -1318,7 +1352,8 @@
 
   async function deleteSavedDesign(id) {
     const target = state.designs.find((d) => d.id === id);
-    if (!confirm(`'${target ? target.title : "이 도안"}'을 삭제할까요? 삭제 후에는 되돌릴 수 없습니다.`)) {
+    const label = target ? target.title : t("이 도안", "this mural");
+    if (!confirm(t(`'${label}'을 삭제할까요? 삭제 후에는 되돌릴 수 없습니다.`, `Delete '${label}'? This cannot be undone.`))) {
       return;
     }
     try {
@@ -1329,7 +1364,7 @@
         updateSaveBadge();
       }
       await loadDesignsList();
-      showToast("도안을 삭제했습니다.");
+      showToast(t("도안을 삭제했습니다.", "Deleted mural."));
     } catch (err) {
       showToast(err.message, "err");
     }
@@ -1443,7 +1478,7 @@
       state.hasManualEdits = false;
       renderDisplayCanvas();
       updateControlsEnabled();
-      showToast("수동 보정을 초기화했습니다.");
+      showToast(t("수동 보정을 초기화했습니다.", "Cleared manual touch-up edits."));
     });
 
     $("opt-zoom").addEventListener("input", (e) => {
@@ -1551,7 +1586,7 @@
       });
       syncSettingsToInputs();
       scheduleReextract();
-      showToast("자동 기본값으로 되돌렸습니다.");
+      showToast(t("자동 기본값으로 되돌렸습니다.", "Reset to auto defaults."));
     });
 
     // Grid presets & compact row/col inputs
@@ -1636,13 +1671,17 @@
     // Print & download
     const getPrintOpts = () => ({
       ...state.settings,
-      title: ($("design-title").value || "").trim() || "협동화 도안",
+      title: ($("design-title").value || "").trim() || t("협동화 도안", "Class Mural"),
     });
 
     const runPrintAll = async () => {
       if (!state.workOutlineCanvas) return;
       const isColor = state.exportMode === "color";
-      showToast(isColor ? "원본 컬러 분할 A4 페이지를 준비하고 있습니다..." : "인쇄용 A4 페이지를 준비하고 있습니다...");
+      showToast(
+        isColor
+          ? t("원본 컬러 분할 A4 페이지를 준비하고 있습니다...", "Preparing split color A4 pages...")
+          : t("인쇄용 A4 페이지를 준비하고 있습니다...", "Preparing printable A4 outline pages...")
+      );
       await MuralPrinter.printMural(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), null, state.exportMode);
     };
     $("btn-print-top").addEventListener("click", runPrintAll);
@@ -1651,7 +1690,11 @@
     $("btn-print-tile").addEventListener("click", async () => {
       if (!state.workOutlineCanvas || !state.selectedTile) return;
       const tileMode = state.viewMode === "source-grid" ? "color" : "outline";
-      showToast(tileMode === "color" ? "선택한 컬러 조각을 인쇄 준비 중입니다..." : "선택한 조각을 인쇄 준비 중입니다...");
+      showToast(
+        tileMode === "color"
+          ? t("선택한 컬러 조각을 인쇄 준비 중입니다...", "Preparing selected color tile for printing...")
+          : t("선택한 조각을 인쇄 준비 중입니다...", "Preparing selected tile for printing...")
+      );
       await MuralPrinter.printMural(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), state.selectedTile, tileMode);
     });
 
@@ -1666,7 +1709,12 @@
         state.selectedTile.c,
         tileMode
       );
-      showToast(tileMode === "color" ? "선택 조각 원본 컬러 PNG를 다운로드했습니다." : "선택 조각 PNG를 다운로드했습니다.", "ok");
+      showToast(
+        tileMode === "color"
+          ? t("선택 조각 원본 컬러 PNG를 다운로드했습니다.", "Downloaded selected color tile PNG.")
+          : t("선택 조각 PNG를 다운로드했습니다.", "Downloaded selected tile PNG."),
+        "ok"
+      );
     });
 
     $("btn-clear-tile").addEventListener("click", () => {
@@ -1680,10 +1728,19 @@
       const btn = $("btn-download-zip");
       const isColor = state.exportMode === "color";
       btn.disabled = true;
-      showToast(isColor ? "원본 컬러 조각 ZIP 파일을 생성하고 있습니다..." : "전체 조각 ZIP 파일을 생성하고 있습니다...");
+      showToast(
+        isColor
+          ? t("원본 컬러 조각 ZIP 파일을 생성하고 있습니다...", "Building color tiles ZIP archive...")
+          : t("전체 조각 ZIP 파일을 생성하고 있습니다...", "Building outline tiles ZIP archive...")
+      );
       try {
         await MuralPrinter.downloadAllPiecesZip(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), state.exportMode);
-        showToast(isColor ? "원본 컬러 조각 ZIP 다운로드를 시작했습니다." : "전체 조각 ZIP 파일 다운로드를 시작했습니다.", "ok");
+        showToast(
+          isColor
+            ? t("원본 컬러 조각 ZIP 다운로드를 시작했습니다.", "Started downloading color tiles ZIP.")
+            : t("전체 조각 ZIP 파일 다운로드를 시작했습니다.", "Started downloading outline tiles ZIP."),
+          "ok"
+        );
       } finally {
         btn.disabled = false;
       }
@@ -1692,11 +1749,16 @@
     $("btn-download-outline").addEventListener("click", async () => {
       if (!state.workOutlineCanvas) return;
       if (state.exportMode === "color") {
-        showToast("A4 1장에 4조각씩 잘라 쓰는 미니 컬러 참고카드를 준비하고 있습니다...");
+        showToast(
+          t(
+            "A4 1장에 4조각씩 잘라 쓰는 미니 컬러 참고카드를 준비하고 있습니다...",
+            "Preparing 4-per-page mini color reference cards..."
+          )
+        );
         await MuralPrinter.printColorReferenceCards(state.sourceCanvas, getPrintOpts());
       } else {
         await MuralPrinter.downloadFullOutlinePng(state.workOutlineCanvas, getPrintOpts());
-        showToast("전체 테두리선 PNG를 다운로드했습니다.", "ok");
+        showToast(t("전체 테두리선 PNG를 다운로드했습니다.", "Downloaded full outline PNG."), "ok");
       }
     });
 

@@ -19,9 +19,13 @@
     return s;
   }
 
+  function isEn() {
+    return typeof document !== "undefined" && document.documentElement?.lang === "en";
+  }
+
   function getPieceLabel(r, c, cols, labelStyle) {
     if (labelStyle === "none") return "";
-    if (labelStyle === "number") return `${r * cols + c + 1}번`;
+    if (labelStyle === "number") return isEn() ? `#${r * cols + c + 1}` : `${r * cols + c + 1}번`;
     return `${rowLetter(r)}${c + 1}`;
   }
 
@@ -134,6 +138,7 @@
 
   // Render a single high-resolution A4 printable sheet for piece (r, c)
   function renderTileCanvas(muralCanvas, opts, r, c, dpiScale) {
+    const en = isEn();
     const metrics = computeMuralMetrics(opts);
     // ~150 DPI for crisp fast print & ZIP (A4 portrait: 1240 x 1754)
     const pxPerMm = dpiScale || 5.9;
@@ -200,11 +205,11 @@
         ctx.save();
         ctx.translate(marginPx + artW + marginPx * 0.48, marginPx + artH / 2);
         ctx.rotate(Math.PI / 2);
-        ctx.fillText("◀ 오른쪽 조각과 이어 붙이기", 0, 0);
+        ctx.fillText(en ? "◀ Tape to right piece" : "◀ 오른쪽 조각과 이어 붙이기", 0, 0);
         ctx.restore();
       }
       if (r < metrics.rows - 1) {
-        ctx.fillText("▲ 아래 조각과 이어 붙이기", marginPx + artW / 2, marginPx + artH + marginPx * 0.52);
+        ctx.fillText(en ? "▲ Tape to piece below" : "▲ 아래 조각과 이어 붙이기", marginPx + artW / 2, marginPx + artH + marginPx * 0.52);
       }
       ctx.restore();
     }
@@ -222,11 +227,11 @@
     if (label) {
       ctx.font = `800 ${fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText(`[${label}]  ▲ 위`, marginPx, headerY);
+      ctx.fillText(en ? `[${label}]  ▲ UP` : `[${label}]  ▲ 위`, marginPx, headerY);
     } else {
       ctx.font = `700 ${smallSize}px "Pretendard", "Noto Sans KR", sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText("▲ 위", marginPx, headerY);
+      ctx.fillText(en ? "▲ UP" : "▲ 위", marginPx, headerY);
     }
 
     // Center title
@@ -243,7 +248,7 @@
       ctx.font = `600 ${smallSize}px "Pretendard", "Noto Sans KR", sans-serif`;
       ctx.fillStyle = "#363c4a";
       ctx.textAlign = "right";
-      ctx.fillText("이름: ________________", marginPx + artW, headerY);
+      ctx.fillText(en ? "Name: ________________" : "이름: ________________", marginPx + artW, headerY);
     }
     ctx.restore();
 
@@ -263,6 +268,7 @@
 
   // Render Page 1: Teacher Assembly Guide Map (전체 배치도)
   function renderAssemblyMapCanvas(muralCanvas, opts, dpiScale, colorMuralCanvas) {
+    const en = isEn();
     const metrics = computeMuralMetrics(opts);
     const pxPerMm = dpiScale || 5.9;
     const pageW = Math.round(metrics.pageW * pxPerMm);
@@ -282,14 +288,23 @@
     ctx.font = `800 ${Math.round(pxPerMm * 5.6)}px "Pretendard", "Noto Sans KR", sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    const title = (opts.title || "협동화 전체 배치도").trim();
-    ctx.fillText(`${title} — 전체 배치도`, pad, pad);
+    const title = (opts.title || (en ? "Class Mural" : "협동화 전체 배치도")).trim();
+    ctx.fillText(en ? `${title} — Assembly Map` : `${title} — 전체 배치도`, pad, pad);
 
     ctx.fillStyle = "#525866";
     ctx.font = `600 ${Math.round(pxPerMm * 3.0)}px "Pretendard", "Noto Sans KR", sans-serif`;
-    const orientLabel = (opts.orientation || "portrait") === "landscape" ? "A4 가로" : "A4 세로";
+    const orientLabel =
+      (opts.orientation || "portrait") === "landscape"
+        ? en
+          ? "A4 Landscape"
+          : "A4 가로"
+        : en
+        ? "A4 Portrait"
+        : "A4 세로";
     ctx.fillText(
-      `분할: ${metrics.rows}행 × ${metrics.cols}열 (총 ${metrics.totalPieces}조각)  ·  용지: ${orientLabel}  ·  완성 크기: 약 ${metrics.totalWidthCm}cm × ${metrics.totalHeightCm}cm`,
+      en
+        ? `Grid: ${metrics.rows}×${metrics.cols} (${metrics.totalPieces} pcs)  ·  Paper: ${orientLabel}  ·  Finished: ~${metrics.totalWidthCm}cm × ${metrics.totalHeightCm}cm`
+        : `분할: ${metrics.rows}행 × ${metrics.cols}열 (총 ${metrics.totalPieces}조각)  ·  용지: ${orientLabel}  ·  완성 크기: 약 ${metrics.totalWidthCm}cm × ${metrics.totalHeightCm}cm`,
       pad,
       pad + Math.round(pxPerMm * 8.2)
     );
@@ -363,13 +378,20 @@
     ctx.font = `500 ${Math.round(pxPerMm * 2.5)}px "Pretendard", "Noto Sans KR", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.fillText("ChubbyEdu 협동화 도안 제작기 (coop.chubbyedu.com) · 점선을 따라 자른 뒤 번호 순서대로 붙여 완성하세요.", pageW / 2, pageH - pad * 0.5);
+    ctx.fillText(
+      en
+        ? "ChubbyEdu Class Mural Maker (coop.chubbyedu.com/en/) · Cut along dashed lines and tape tiles in order."
+        : "ChubbyEdu 협동화 도안 제작기 (coop.chubbyedu.com) · 점선을 따라 자른 뒤 번호 순서대로 붙여 완성하세요.",
+      pageW / 2,
+      pageH - pad * 0.5
+    );
 
     return canvas;
   }
 
   // Render 4-up compact color reference cards (4 cuttable numbered mini color pieces per A4 page — saves color ink!)
   function renderReferenceCardSheet(colorMuralCanvas, opts, tileList, dpiScale) {
+    const en = isEn();
     const metrics = computeMuralMetrics(opts);
     const pxPerMm = dpiScale || 5.6;
     // Match orientation so each card's aspect ratio matches its A4 tile cleanly
@@ -414,7 +436,7 @@
       ctx.font = `800 ${Math.round(pxPerMm * 3.4)}px "Pretendard", "Noto Sans KR", sans-serif`;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(`[${lbl}] 컬러 참고  ▲ 위`, x + innerPad, y + headerH * 0.55);
+      ctx.fillText(en ? `[${lbl}] Color Ref  ▲ UP` : `[${lbl}] 컬러 참고  ▲ 위`, x + innerPad, y + headerH * 0.55);
 
       ctx.fillStyle = "#6c7384";
       ctx.font = `600 ${Math.round(pxPerMm * 2.3)}px "Pretendard", "Noto Sans KR", sans-serif`;
@@ -650,6 +672,7 @@
   }
 
   async function downloadAllPiecesZip(outlineCanvas, sourceCanvas, opts, mode) {
+    const en = isEn();
     const isColor = mode === "color" && sourceCanvas;
     const metrics = computeMuralMetrics(opts);
     const targetMural = isColor
@@ -665,11 +688,11 @@
 
     const guideCanvas = renderAssemblyMapCanvas(targetMural, opts, 5.6, colorGuideMural);
     files.push({
-      name: "00_전체배치도.png",
+      name: en ? "00_assembly_map.png" : "00_전체배치도.png",
       data: await canvasToUint8Array(guideCanvas),
     });
 
-    const prefix = isColor ? "원본컬러" : "도안";
+    const prefix = isColor ? (en ? "color" : "원본컬러") : en ? "outline" : "도안";
     let seq = 1;
     for (let r = 0; r < metrics.rows; r++) {
       for (let c = 0; c < metrics.cols; c++) {
@@ -683,13 +706,14 @@
       }
     }
 
-    const safeTitle = (opts.title || "협동화도안").replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
+    const safeTitle = (opts.title || (en ? "class_mural" : "협동화도안")).replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
     const zipBlob = createZipBlob(files);
-    const suffix = isColor ? "원본컬러분할" : "협동화도안";
+    const suffix = isColor ? (en ? "color_tiles" : "원본컬러분할") : en ? "mural_tiles" : "협동화도안";
     triggerDownload(zipBlob, `${safeTitle}_${metrics.rows}x${metrics.cols}_${suffix}.zip`);
   }
 
   async function downloadSingleTilePng(outlineCanvas, sourceCanvas, opts, r, c, mode) {
+    const en = isEn();
     const isColor = mode === "color" && sourceCanvas;
     const metrics = computeMuralMetrics(opts);
     const targetMural = isColor
@@ -697,17 +721,18 @@
       : buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
     const tileCanvas = renderTileCanvas(targetMural, opts, r, c, 6.2);
     const label = getPieceLabel(r, c, metrics.cols, opts.labelStyle === "none" ? "coord" : opts.labelStyle);
-    const safeTitle = (opts.title || "협동화도안").replace(/[\\/:*?"<>|]/g, "_").slice(0, 32);
-    const tag = isColor ? "원본컬러" : "조각";
+    const safeTitle = (opts.title || (en ? "class_mural" : "협동화도안")).replace(/[\\/:*?"<>|]/g, "_").slice(0, 32);
+    const tag = isColor ? (en ? "color" : "원본컬러") : en ? "tile" : "조각";
     tileCanvas.toBlob((blob) => {
       if (blob) triggerDownload(blob, `${safeTitle}_${tag}_${label}.png`);
     }, "image/png");
   }
 
   async function downloadFullOutlinePng(outlineCanvas, opts) {
-    const safeTitle = (opts.title || "협동화도안").replace(/[\\/:*?"<>|]/g, "_").slice(0, 32);
+    const en = isEn();
+    const safeTitle = (opts.title || (en ? "class_mural" : "협동화도안")).replace(/[\\/:*?"<>|]/g, "_").slice(0, 32);
     outlineCanvas.toBlob((blob) => {
-      if (blob) triggerDownload(blob, `${safeTitle}_전체테두리선.png`);
+      if (blob) triggerDownload(blob, `${safeTitle}_${en ? "full_outline" : "전체테두리선"}.png`);
     }, "image/png");
   }
 
