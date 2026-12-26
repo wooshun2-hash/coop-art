@@ -51,7 +51,12 @@
     hasManualEdits: false,
     undoStack: [],
 
-    viewMode: "grid", // "grid" | "outline" | "compare"
+    viewMode: "grid", // "grid" | "source-grid" | "outline" | "compare"
+    exportMode: "outline", // "outline" | "color"
+    boardOpen: false,
+    boardMode: "color", // "color" | "outline"
+    boardShowLabels: true,
+    boardZoomTile: null, // { r, c } | null
     toolMode: "select", // "select" | "eraser" | "pen"
     brushSize: 14,
     compareSplit: 50,
@@ -63,6 +68,10 @@
 
     settings: { ...DEFAULT_SETTINGS },
   };
+
+  function isGridView() {
+    return state.viewMode === "grid" || state.viewMode === "source-grid";
+  }
 
   let extractTimer = null;
 
@@ -253,8 +262,34 @@
     $("btn-zoom-reset").disabled = !hasImg;
     $("btn-rotate").disabled = !hasImg;
     $("btn-flip").disabled = !hasImg;
+    $("btn-board-mode").disabled = !hasImg;
     $("btn-undo").disabled = !hasImg || state.undoStack.length === 0;
     $("btn-clear-edits").hidden = !hasImg || !state.hasManualEdits;
+  }
+
+  function updateExportModeUI() {
+    const isColor = state.exportMode === "color";
+    document.querySelectorAll("#export-mode-group button").forEach((btn) => {
+      const active = btn.dataset.exportMode === state.exportMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    const printBtn = $("btn-print-all");
+    const zipBtn = $("btn-download-zip");
+    const extraBtn = $("btn-download-outline");
+    if (isColor) {
+      printBtn.textContent = "원본 컬러 분할 인쇄 / PDF";
+      printBtn.className = "btn btn-pri btn-lg btn-block";
+      zipBtn.textContent = "컬러 조각 ZIP";
+      extraBtn.textContent = "미니 참고카드 (4장/A4)";
+      extraBtn.title = "A4 한 장에 4조각씩 잘라 쓰는 미니 컬러 참고카드로 인쇄합니다";
+    } else {
+      printBtn.textContent = "전체 도안 인쇄 / PDF 저장";
+      printBtn.className = "btn btn-accent btn-lg btn-block";
+      zipBtn.textContent = "도안 조각 ZIP";
+      extraBtn.textContent = "전체 도안 PNG";
+      extraBtn.title = "분할되지 않은 전체 테두리선 도안을 PNG로 저장합니다";
+    }
   }
 
   function formatFineDetail(v) {
@@ -348,7 +383,9 @@
       state.settings.cols,
       state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
     );
-    $("selected-tile-label").textContent = `선택 조각: ${lbl}`;
+    const isColor = state.viewMode === "source-grid";
+    $("selected-tile-label").textContent = isColor ? `선택 조각: ${lbl} (컬러)` : `선택 조각: ${lbl}`;
+    $("btn-print-tile").textContent = isColor ? "이 조각 컬러 인쇄" : "이 조각만 인쇄";
     bar.hidden = false;
   }
 
@@ -402,7 +439,8 @@
     const availH = shell.clientHeight > 220 ? shell.clientHeight - 44 : window.innerHeight - 235;
     const maxH = Math.max(300, Math.min(720, availH));
 
-    if (state.viewMode === "grid") {
+    if (isGridView()) {
+      const isSourceGrid = state.viewMode === "source-grid";
       const m = MuralPrinter.computeMuralMetrics(state.settings);
       let dw = maxW;
       let dh = dw / m.aspect;
@@ -424,23 +462,49 @@
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      const previewMural = MuralPrinter.buildMuralCanvas(
-        state.workOutlineCanvas,
-        state.sourceCanvas,
-        state.settings,
-        Math.round(Math.max(cssW, cssH) * dpr)
-      );
+      const previewMural = isSourceGrid
+        ? MuralPrinter.buildMuralCanvas(
+            state.sourceCanvas,
+            null,
+            { ...state.settings, colorHint: 0 },
+            Math.round(Math.max(cssW, cssH) * dpr)
+          )
+        : MuralPrinter.buildMuralCanvas(
+            state.workOutlineCanvas,
+            state.sourceCanvas,
+            state.settings,
+            Math.round(Math.max(cssW, cssH) * dpr)
+          );
       ctx.drawImage(previewMural, 0, 0, cssW, cssH);
 
       const cellW = cssW / m.cols;
       const cellH = cssH / m.rows;
 
       if (state.selectedTile) {
-        ctx.fillStyle = "rgba(216, 87, 56, 0.14)";
+        ctx.fillStyle = "rgba(216, 87, 56, 0.16)";
         ctx.fillRect(state.selectedTile.c * cellW, state.selectedTile.r * cellH, cellW, cellH);
       }
 
-      ctx.strokeStyle = "rgba(216, 87, 56, 0.72)";
+      // Draw crisp grid lines (with subtle white backing on color originals so lines stay visible)
+      if (isSourceGrid) {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.78)";
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([]);
+        for (let c = 1; c < m.cols; c++) {
+          ctx.beginPath();
+          ctx.moveTo(c * cellW, 0);
+          ctx.lineTo(c * cellW, cssH);
+          ctx.stroke();
+        }
+        for (let r = 1; r < m.rows; r++) {
+          ctx.beginPath();
+          ctx.moveTo(0, r * cellH);
+          ctx.lineTo(cssW, r * cellH);
+          ctx.stroke();
+        }
+      }
+
+      ctx.strokeStyle = isSourceGrid ? "rgba(216, 87, 56, 0.92)" : "rgba(216, 87, 56, 0.72)";
       ctx.lineWidth = 1.4;
       ctx.setLineDash([5, 4]);
       for (let c = 1; c < m.cols; c++) {
@@ -481,10 +545,15 @@
           const tw = ctx.measureText(lbl).width + 8;
           const th = fontSize + 5;
           const isSel = state.selectedTile && state.selectedTile.r === r && state.selectedTile.c === c;
-          ctx.fillStyle = isSel ? "#d85738" : "rgba(255, 255, 255, 0.88)";
+          ctx.fillStyle = isSel ? "#d85738" : isSourceGrid ? "rgba(255, 255, 255, 0.94)" : "rgba(255, 255, 255, 0.88)";
           ctx.beginPath();
           ctx.roundRect(x, y, tw, th, 4);
           ctx.fill();
+          if (isSourceGrid && !isSel) {
+            ctx.strokeStyle = "rgba(25, 29, 38, 0.22)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
           ctx.fillStyle = isSel ? "#ffffff" : "#b53f23";
           ctx.fillText(lbl, x + 4, y + 3);
         }
@@ -573,8 +642,224 @@
 
     $("compare-slider-bar").hidden = state.viewMode !== "compare" || !state.workOutlineCanvas;
     stage.classList.toggle("mode-brush", state.toolMode === "eraser" || state.toolMode === "pen");
-    stage.classList.toggle("mode-grid", state.toolMode === "select" && state.viewMode === "grid");
+    stage.classList.toggle("mode-grid", state.toolMode === "select" && isGridView());
     stage.classList.toggle("mode-compare", state.viewMode === "compare");
+    if (state.boardOpen) renderBoardCanvas();
+  }
+
+  function updateBoardUI() {
+    const titleText = ($("design-title").value || "").trim() || "협동화 도안";
+    const m = MuralPrinter.computeMuralMetrics(state.settings);
+    $("board-title").textContent = `${titleText} (${m.rows}×${m.cols})`;
+
+    document.querySelectorAll("#board-mode-group button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.boardMode === state.boardMode);
+    });
+
+    const lblBtn = $("btn-board-labels");
+    lblBtn.classList.toggle("active", state.boardShowLabels);
+    lblBtn.setAttribute("aria-pressed", String(state.boardShowLabels));
+
+    const backBtn = $("btn-board-back");
+    if (state.boardZoomTile) {
+      const lbl = MuralPrinter.getPieceLabel(
+        state.boardZoomTile.r,
+        state.boardZoomTile.c,
+        m.cols,
+        state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
+      );
+      $("board-hint").textContent = `확대 중: ${lbl} · 화면을 클릭하거나 방향키로 이동 · ESC로 전체 보기`;
+      backBtn.hidden = false;
+    } else {
+      $("board-hint").textContent = "원하는 조각을 클릭하면 그 조각만 화면 가득 크게 확대됩니다";
+      backBtn.hidden = true;
+    }
+
+    $("btn-board-fs").textContent = document.fullscreenElement ? "창 크기" : "전체화면";
+  }
+
+  function renderBoardCanvas() {
+    if (!state.boardOpen || !state.sourceCanvas || !state.workOutlineCanvas) return;
+    const canvas = $("board-canvas");
+    const stage = $("board-stage");
+    const m = MuralPrinter.computeMuralMetrics(state.settings);
+
+    const maxW = Math.max(320, (stage.clientWidth || window.innerWidth) - 48);
+    const maxH = Math.max(240, (stage.clientHeight || window.innerHeight - 64) - 40);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const muralSrc =
+      state.boardMode === "color"
+        ? MuralPrinter.buildMuralCanvas(state.sourceCanvas, null, { ...state.settings, colorHint: 0 }, 2400)
+        : MuralPrinter.buildMuralCanvas(state.workOutlineCanvas, state.sourceCanvas, state.settings, 2400);
+
+    if (state.boardZoomTile) {
+      const tileSrcW = muralSrc.width / m.cols;
+      const tileSrcH = muralSrc.height / m.rows;
+      const tileAspect = tileSrcW / tileSrcH;
+      let dw = maxW;
+      let dh = dw / tileAspect;
+      if (dh > maxH) {
+        dh = maxH;
+        dw = dh * tileAspect;
+      }
+      const cssW = Math.round(dw);
+      const cssH = Math.round(dh);
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, cssW, cssH);
+      ctx.drawImage(
+        muralSrc,
+        state.boardZoomTile.c * tileSrcW,
+        state.boardZoomTile.r * tileSrcH,
+        tileSrcW,
+        tileSrcH,
+        0,
+        0,
+        cssW,
+        cssH
+      );
+
+      if (state.boardShowLabels) {
+        const lbl = MuralPrinter.getPieceLabel(
+          state.boardZoomTile.r,
+          state.boardZoomTile.c,
+          m.cols,
+          state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
+        );
+        const badgeText = `${lbl}  ▲ 위`;
+        const fs = Math.max(16, Math.min(28, Math.round(Math.min(cssW, cssH) * 0.05)));
+        ctx.font = `800 ${fs}px "Pretendard", "Noto Sans KR", sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const tw = ctx.measureText(badgeText).width + 24;
+        const th = fs + 16;
+        ctx.fillStyle = "rgba(20, 23, 31, 0.84)";
+        ctx.beginPath();
+        ctx.roundRect(14, 14, tw, th, 10);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(badgeText, 26, 14 + th / 2);
+      }
+      ctx.restore();
+      return;
+    }
+
+    let dw = maxW;
+    let dh = dw / m.aspect;
+    if (dh > maxH) {
+      dh = maxH;
+      dw = dh * m.aspect;
+    }
+    const cssW = Math.round(dw);
+    const cssH = Math.round(dh);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.drawImage(muralSrc, 0, 0, cssW, cssH);
+
+    const cellW = cssW / m.cols;
+    const cellH = cssH / m.rows;
+
+    // High-contrast split grid for classroom TV/smartboard visibility
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.84)";
+    ctx.lineWidth = 2.8;
+    for (let c = 1; c < m.cols; c++) {
+      ctx.beginPath();
+      ctx.moveTo(c * cellW, 0);
+      ctx.lineTo(c * cellW, cssH);
+      ctx.stroke();
+    }
+    for (let r = 1; r < m.rows; r++) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * cellH);
+      ctx.lineTo(cssW, r * cellH);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = "rgba(216, 87, 56, 0.94)";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([7, 5]);
+    for (let c = 1; c < m.cols; c++) {
+      ctx.beginPath();
+      ctx.moveTo(c * cellW, 0);
+      ctx.lineTo(c * cellW, cssH);
+      ctx.stroke();
+    }
+    for (let r = 1; r < m.rows; r++) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * cellH);
+      ctx.lineTo(cssW, r * cellH);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    if (state.boardShowLabels) {
+      const fs = Math.max(12, Math.min(26, Math.round(Math.min(cellW, cellH) * 0.25)));
+      ctx.font = `800 ${fs}px "Pretendard", "Noto Sans KR", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      for (let r = 0; r < m.rows; r++) {
+        for (let c = 0; c < m.cols; c++) {
+          const lbl = MuralPrinter.getPieceLabel(
+            r,
+            c,
+            m.cols,
+            state.settings.labelStyle === "none" ? "coord" : state.settings.labelStyle
+          );
+          if (!lbl) continue;
+          const x = c * cellW + 7;
+          const y = r * cellH + 6;
+          const tw = ctx.measureText(lbl).width + 12;
+          const th = fs + 8;
+          ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+          ctx.beginPath();
+          ctx.roundRect(x, y, tw, th, 6);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(25, 29, 38, 0.28)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = "#b53f23";
+          ctx.fillText(lbl, x + 6, y + 4);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function openBoardMode() {
+    if (!state.sourceCanvas || !state.workOutlineCanvas) return;
+    state.boardOpen = true;
+    state.boardMode = "color";
+    state.boardZoomTile = null;
+    $("board-overlay").hidden = false;
+    document.body.style.overflow = "hidden";
+    updateBoardUI();
+    requestAnimationFrame(renderBoardCanvas);
+  }
+
+  function closeBoardMode() {
+    if (!state.boardOpen) return;
+    state.boardOpen = false;
+    state.boardZoomTile = null;
+    $("board-overlay").hidden = true;
+    document.body.style.overflow = "";
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
   }
 
   function setViewMode(mode) {
@@ -585,6 +870,7 @@
     if (mode !== "outline" && (state.toolMode === "eraser" || state.toolMode === "pen")) {
       setToolMode("select");
     }
+    updateSelectedTileUI();
     renderDisplayCanvas();
   }
 
@@ -656,7 +942,7 @@
 
   function adjustImageZoom(deltaPct) {
     if (!state.workOutlineCanvas) return;
-    if (state.viewMode !== "grid") {
+    if (!isGridView()) {
       setViewMode("grid");
     }
     const cur = Number(state.settings.imgScale) || 100;
@@ -701,7 +987,7 @@
         paintStroke(pt, { nx: pt.nx + 0.0005, ny: pt.ny + 0.0005 });
         markDirty();
         updateControlsEnabled();
-      } else if (state.viewMode === "grid") {
+      } else if (isGridView()) {
         display.setPointerCapture(ev.pointerId);
         state.panState = {
           startX: ev.clientX,
@@ -749,7 +1035,7 @@
         stage.classList.remove("is-panning");
         if (ps.dragging) {
           markDirty();
-        } else if (ev && ev.type === "pointerup" && state.viewMode === "grid") {
+        } else if (ev && ev.type === "pointerup" && isGridView()) {
           // Short click (< 5px drag) selects/deselects tile for single-piece print
           const pt = getCanvasCoords(ev);
           const m = MuralPrinter.computeMuralMetrics(state.settings);
@@ -775,7 +1061,7 @@
     display.addEventListener(
       "wheel",
       (ev) => {
-        if (!state.workOutlineCanvas || state.viewMode !== "grid") return;
+        if (!state.workOutlineCanvas || !isGridView()) return;
         ev.preventDefault();
         const step = ev.deltaY < 0 ? 5 : -5;
         adjustImageZoom(step);
@@ -1162,7 +1448,7 @@
 
     $("opt-zoom").addEventListener("input", (e) => {
       if (!state.workOutlineCanvas) return;
-      if (state.viewMode !== "grid") setViewMode("grid");
+      if (!isGridView()) setViewMode("grid");
       state.settings.imgScale = Math.max(40, Math.min(250, Number(e.target.value) || 100));
       updateZoomUI();
       renderDisplayCanvas();
@@ -1181,6 +1467,8 @@
       rebuildSourceAndOutline(false);
       markDirty();
     });
+
+    $("btn-board-mode").addEventListener("click", openBoardMode);
 
     // One-click style presets (auto / simple / detail)
     document.querySelectorAll("#preset-style-grid .style-card").forEach((card) => {
@@ -1337,6 +1625,14 @@
 
     $("design-title").addEventListener("input", markDirty);
 
+    // Export mode toggle (도안 출력 vs 원본 컬러 출력)
+    document.querySelectorAll("#export-mode-group button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.exportMode = btn.dataset.exportMode === "color" ? "color" : "outline";
+        updateExportModeUI();
+      });
+    });
+
     // Print & download
     const getPrintOpts = () => ({
       ...state.settings,
@@ -1345,28 +1641,32 @@
 
     const runPrintAll = async () => {
       if (!state.workOutlineCanvas) return;
-      showToast("인쇄용 A4 페이지를 준비하고 있습니다...");
-      await MuralPrinter.printMural(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), null);
+      const isColor = state.exportMode === "color";
+      showToast(isColor ? "원본 컬러 분할 A4 페이지를 준비하고 있습니다..." : "인쇄용 A4 페이지를 준비하고 있습니다...");
+      await MuralPrinter.printMural(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), null, state.exportMode);
     };
     $("btn-print-top").addEventListener("click", runPrintAll);
     $("btn-print-all").addEventListener("click", runPrintAll);
 
     $("btn-print-tile").addEventListener("click", async () => {
       if (!state.workOutlineCanvas || !state.selectedTile) return;
-      showToast("선택한 조각을 인쇄 준비 중입니다...");
-      await MuralPrinter.printMural(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), state.selectedTile);
+      const tileMode = state.viewMode === "source-grid" ? "color" : "outline";
+      showToast(tileMode === "color" ? "선택한 컬러 조각을 인쇄 준비 중입니다..." : "선택한 조각을 인쇄 준비 중입니다...");
+      await MuralPrinter.printMural(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), state.selectedTile, tileMode);
     });
 
     $("btn-dl-tile").addEventListener("click", async () => {
       if (!state.workOutlineCanvas || !state.selectedTile) return;
+      const tileMode = state.viewMode === "source-grid" ? "color" : "outline";
       await MuralPrinter.downloadSingleTilePng(
         state.workOutlineCanvas,
         state.sourceCanvas,
         getPrintOpts(),
         state.selectedTile.r,
-        state.selectedTile.c
+        state.selectedTile.c,
+        tileMode
       );
-      showToast("선택 조각 PNG를 다운로드했습니다.", "ok");
+      showToast(tileMode === "color" ? "선택 조각 원본 컬러 PNG를 다운로드했습니다." : "선택 조각 PNG를 다운로드했습니다.", "ok");
     });
 
     $("btn-clear-tile").addEventListener("click", () => {
@@ -1378,11 +1678,12 @@
     $("btn-download-zip").addEventListener("click", async () => {
       if (!state.workOutlineCanvas) return;
       const btn = $("btn-download-zip");
+      const isColor = state.exportMode === "color";
       btn.disabled = true;
-      showToast("전체 조각 ZIP 파일을 생성하고 있습니다...");
+      showToast(isColor ? "원본 컬러 조각 ZIP 파일을 생성하고 있습니다..." : "전체 조각 ZIP 파일을 생성하고 있습니다...");
       try {
-        await MuralPrinter.downloadAllPiecesZip(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts());
-        showToast("전체 조각 ZIP 파일 다운로드를 시작했습니다.", "ok");
+        await MuralPrinter.downloadAllPiecesZip(state.workOutlineCanvas, state.sourceCanvas, getPrintOpts(), state.exportMode);
+        showToast(isColor ? "원본 컬러 조각 ZIP 다운로드를 시작했습니다." : "전체 조각 ZIP 파일 다운로드를 시작했습니다.", "ok");
       } finally {
         btn.disabled = false;
       }
@@ -1390,8 +1691,97 @@
 
     $("btn-download-outline").addEventListener("click", async () => {
       if (!state.workOutlineCanvas) return;
-      await MuralPrinter.downloadFullOutlinePng(state.workOutlineCanvas, getPrintOpts());
-      showToast("전체 테두리선 PNG를 다운로드했습니다.", "ok");
+      if (state.exportMode === "color") {
+        showToast("A4 1장에 4조각씩 잘라 쓰는 미니 컬러 참고카드를 준비하고 있습니다...");
+        await MuralPrinter.printColorReferenceCards(state.sourceCanvas, getPrintOpts());
+      } else {
+        await MuralPrinter.downloadFullOutlinePng(state.workOutlineCanvas, getPrintOpts());
+        showToast("전체 테두리선 PNG를 다운로드했습니다.", "ok");
+      }
+    });
+
+    // Classroom Full-Screen Board Overlay controls
+    document.querySelectorAll("#board-mode-group button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.boardMode = btn.dataset.boardMode === "outline" ? "outline" : "color";
+        updateBoardUI();
+        renderBoardCanvas();
+      });
+    });
+
+    $("btn-board-labels").addEventListener("click", () => {
+      state.boardShowLabels = !state.boardShowLabels;
+      updateBoardUI();
+      renderBoardCanvas();
+    });
+
+    $("btn-board-back").addEventListener("click", () => {
+      state.boardZoomTile = null;
+      updateBoardUI();
+      renderBoardCanvas();
+    });
+
+    $("btn-board-fs").addEventListener("click", async () => {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          await $("board-overlay").requestFullscreen();
+        }
+      } catch {}
+      updateBoardUI();
+      requestAnimationFrame(renderBoardCanvas);
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      if (state.boardOpen) {
+        updateBoardUI();
+        requestAnimationFrame(renderBoardCanvas);
+      }
+    });
+
+    $("btn-board-close").addEventListener("click", closeBoardMode);
+
+    $("board-canvas").addEventListener("click", (ev) => {
+      if (!state.boardOpen || !state.sourceCanvas) return;
+      if (state.boardZoomTile) {
+        state.boardZoomTile = null;
+      } else {
+        const rect = $("board-canvas").getBoundingClientRect();
+        const nx = (ev.clientX - rect.left) / Math.max(1, rect.width);
+        const ny = (ev.clientY - rect.top) / Math.max(1, rect.height);
+        const m = MuralPrinter.computeMuralMetrics(state.settings);
+        const c = Math.max(0, Math.min(m.cols - 1, Math.floor(nx * m.cols)));
+        const r = Math.max(0, Math.min(m.rows - 1, Math.floor(ny * m.rows)));
+        state.boardZoomTile = { r, c };
+      }
+      updateBoardUI();
+      renderBoardCanvas();
+    });
+
+    window.addEventListener("keydown", (ev) => {
+      if (!state.boardOpen) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        if (state.boardZoomTile) {
+          state.boardZoomTile = null;
+          updateBoardUI();
+          renderBoardCanvas();
+        } else {
+          closeBoardMode();
+        }
+      } else if (state.boardZoomTile && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(ev.key)) {
+        ev.preventDefault();
+        const m = MuralPrinter.computeMuralMetrics(state.settings);
+        let { r, c } = state.boardZoomTile;
+        if (ev.key === "ArrowLeft") c = Math.max(0, c - 1);
+        else if (ev.key === "ArrowRight") c = Math.min(m.cols - 1, c + 1);
+        else if (ev.key === "ArrowUp") r = Math.max(0, r - 1);
+        else if (ev.key === "ArrowDown") r = Math.min(m.rows - 1, r + 1);
+        state.boardZoomTile = { r, c };
+        updateBoardUI();
+        renderBoardCanvas();
+      }
     });
 
     // Save & Archive
@@ -1416,7 +1806,10 @@
     let resizeTimer = null;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(renderDisplayCanvas, 120);
+      resizeTimer = setTimeout(() => {
+        renderDisplayCanvas();
+        if (state.boardOpen) renderBoardCanvas();
+      }, 120);
     });
 
     bindCanvasEvents();
@@ -1424,6 +1817,7 @@
 
   renderSampleThumbnails();
   syncSettingsToInputs();
+  updateExportModeUI();
   updateControlsEnabled();
   bindEvents();
   initAuth();

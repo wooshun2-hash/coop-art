@@ -42,6 +42,7 @@
         <div class="toolbar-group">
           <div class="segmented" role="tablist" aria-label="보기 모드">
             <button id="view-grid" class="active" type="button" data-view="grid">분할 도안</button>
+            <button id="view-source-grid" type="button" data-view="source-grid">원본 분할</button>
             <button id="view-outline" type="button" data-view="outline">도안만</button>
             <button id="view-compare" type="button" data-view="compare">원본 비교</button>
           </div>
@@ -63,6 +64,7 @@
           <button id="btn-clear-edits" class="btn btn-sm btn-ghost" type="button" hidden>보정 지우기</button>
           <button id="btn-rotate" class="btn btn-sm" type="button" title="시계 방향 90도 회전" disabled>90° 회전</button>
           <button id="btn-flip" class="btn btn-sm" type="button" title="좌우 반전" disabled>좌우 반전</button>
+          <button id="btn-board-mode" class="btn btn-sm btn-pri" type="button" title="교실 TV·전자칠판에 분할 원본 크게 띄우기" disabled>칠판 전체화면</button>
         </div>
       </div>
 
@@ -371,12 +373,16 @@
 
       <!-- Docked Bottom Export Footer (always 1 click away) -->
       <div class="panel-footer" id="panel-footer">
+        <div class="segmented segmented-2" id="export-mode-group" role="tablist" aria-label="출력 대상 선택">
+          <button class="active" type="button" data-export-mode="outline" role="tab" aria-selected="true">도안 출력 (색칠용)</button>
+          <button type="button" data-export-mode="color" role="tab" aria-selected="false">원본 출력 (컬러)</button>
+        </div>
         <button id="btn-print-all" class="btn btn-accent btn-lg btn-block" type="button" disabled>
-          전체 조각 인쇄 / PDF 저장
+          전체 도안 인쇄 / PDF 저장
         </button>
         <div class="action-row-2">
-          <button id="btn-download-zip" class="btn btn-block" type="button" disabled>전체 조각 ZIP</button>
-          <button id="btn-download-outline" class="btn btn-block" type="button" disabled>도안 PNG</button>
+          <button id="btn-download-zip" class="btn btn-block" type="button" disabled>도안 조각 ZIP</button>
+          <button id="btn-download-outline" class="btn btn-block" type="button" disabled>전체 도안 PNG</button>
         </div>
       </div>
     </aside>
@@ -402,6 +408,29 @@
         </svg>
         <span>Google로 로그인</span>
       </a>
+    </div>
+  </div>
+
+  <!-- Classroom Full-Screen Board Overlay -->
+  <div id="board-overlay" class="board-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="board-title">
+    <header class="board-topbar">
+      <div class="board-title-group">
+        <h2 id="board-title" class="board-title">칠판 전체화면 보기</h2>
+        <span id="board-hint" class="board-hint">조각을 클릭하면 해당 조각만 크게 확대됩니다</span>
+      </div>
+      <div class="board-controls">
+        <div class="board-seg" id="board-mode-group" role="tablist" aria-label="칠판 표시 모드">
+          <button class="active" type="button" data-board-mode="color">원본 컬러</button>
+          <button type="button" data-board-mode="outline">도안 선화</button>
+        </div>
+        <button id="btn-board-labels" class="board-btn active" type="button" aria-pressed="true">번호 표시</button>
+        <button id="btn-board-back" class="board-btn board-btn-accent" type="button" hidden>전체 보기</button>
+        <button id="btn-board-fs" class="board-btn" type="button">전체화면</button>
+        <button id="btn-board-close" class="board-btn board-btn-close" type="button">닫기 (ESC)</button>
+      </div>
+    </header>
+    <div id="board-stage" class="board-stage">
+      <canvas id="board-canvas"></canvas>
     </div>
   </div>
 

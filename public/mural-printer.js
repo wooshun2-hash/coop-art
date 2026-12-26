@@ -368,43 +368,110 @@
     return canvas;
   }
 
-  // Trigger clean A4 print / Save as PDF
-  async function printMural(outlineCanvas, sourceCanvas, opts, onlyTile) {
+  // Render 4-up compact color reference cards (4 cuttable numbered mini color pieces per A4 page — saves color ink!)
+  function renderReferenceCardSheet(colorMuralCanvas, opts, tileList, dpiScale) {
     const metrics = computeMuralMetrics(opts);
-    const muralCanvas = buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
-    const colorMuralCanvas =
-      opts.colorGuide !== false && sourceCanvas
-        ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 1800)
-        : null;
+    const pxPerMm = dpiScale || 5.6;
+    // Match orientation so each card's aspect ratio matches its A4 tile cleanly
+    const pageW = Math.round(metrics.pageW * pxPerMm);
+    const pageH = Math.round(metrics.pageH * pxPerMm);
+    const pad = Math.round(10 * pxPerMm);
+    const gap = Math.round(8 * pxPerMm);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = pageW;
+    canvas.height = pageH;
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pageW, pageH);
+
+    const cellW = Math.floor((pageW - pad * 2 - gap) / 2);
+    const cellH = Math.floor((pageH - pad * 2 - gap) / 2);
+    const headerH = Math.round(9 * pxPerMm);
+    const innerPad = Math.round(4 * pxPerMm);
+
+    const tileSrcW = colorMuralCanvas.width / metrics.cols;
+    const tileSrcH = colorMuralCanvas.height / metrics.rows;
+
+    tileList.forEach((tile, idx) => {
+      const gx = idx % 2;
+      const gy = Math.floor(idx / 2);
+      const x = pad + gx * (cellW + gap);
+      const y = pad + gy * (cellH + gap);
+
+      // Dashed cut box
+      ctx.save();
+      ctx.strokeStyle = "#8a909e";
+      ctx.lineWidth = Math.max(1.2, pxPerMm * 0.22);
+      ctx.setLineDash([pxPerMm * 2, pxPerMm * 1.6]);
+      ctx.strokeRect(x, y, cellW, cellH);
+      ctx.restore();
+
+      const lbl = getPieceLabel(tile.r, tile.c, metrics.cols, opts.labelStyle === "none" ? "coord" : opts.labelStyle);
+      ctx.save();
+      ctx.fillStyle = "#191d26";
+      ctx.font = `800 ${Math.round(pxPerMm * 3.4)}px "Pretendard", "Noto Sans KR", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`[${lbl}] 컬러 참고  ▲ 위`, x + innerPad, y + headerH * 0.55);
+
+      ctx.fillStyle = "#6c7384";
+      ctx.font = `600 ${Math.round(pxPerMm * 2.3)}px "Pretendard", "Noto Sans KR", sans-serif`;
+      ctx.textAlign = "right";
+      ctx.fillText((opts.title || "").slice(0, 16), x + cellW - innerPad, y + headerH * 0.55);
+      ctx.restore();
+
+      const artX = x + innerPad;
+      const artY = y + headerH;
+      const artW = cellW - innerPad * 2;
+      const artH = cellH - headerH - innerPad;
+
+      // Preserve exact tile aspect ratio inside card
+      const tileAspect = tileSrcW / tileSrcH;
+      let drawW = artW;
+      let drawH = drawW / tileAspect;
+      if (drawH > artH) {
+        drawH = artH;
+        drawW = drawH * tileAspect;
+      }
+      const dx = Math.round(artX + (artW - drawW) / 2);
+      const dy = Math.round(artY + (artH - drawH) / 2);
+
+      ctx.drawImage(
+        colorMuralCanvas,
+        tile.c * tileSrcW,
+        tile.r * tileSrcH,
+        tileSrcW,
+        tileSrcH,
+        dx,
+        dy,
+        drawW,
+        drawH
+      );
+
+      ctx.strokeStyle = "#d5d0c5";
+      ctx.lineWidth = Math.max(1, pxPerMm * 0.18);
+      ctx.strokeRect(dx, dy, drawW, drawH);
+    });
+
+    return canvas;
+  }
+
+  async function mountAndPrintPages(pages, orientation) {
     const printRoot = document.getElementById("print-root");
     if (!printRoot) return;
 
-    // Dynamically set @page orientation to match A4 portrait or landscape
     let pageStyle = document.getElementById("dynamic-page-style");
     if (!pageStyle) {
       pageStyle = document.createElement("style");
       pageStyle.id = "dynamic-page-style";
       document.head.appendChild(pageStyle);
     }
-    const orient = opts.orientation === "landscape" ? "landscape" : "portrait";
+    const orient = orientation === "landscape" ? "landscape" : "portrait";
     pageStyle.textContent = `@page { size: A4 ${orient}; margin: 0; }`;
 
     printRoot.innerHTML = "";
-    const pages = [];
-
-    if (onlyTile) {
-      pages.push(renderTileCanvas(muralCanvas, opts, onlyTile.r, onlyTile.c, 6.2));
-    } else {
-      if (opts.includeGuide !== false) {
-        pages.push(renderAssemblyMapCanvas(muralCanvas, opts, 5.6, colorMuralCanvas));
-      }
-      for (let r = 0; r < metrics.rows; r++) {
-        for (let c = 0; c < metrics.cols; c++) {
-          pages.push(renderTileCanvas(muralCanvas, opts, r, c, 5.6));
-        }
-      }
-    }
-
     const imgPromises = pages.map((canvas) => {
       return new Promise((resolve) => {
         const sheet = document.createElement("div");
@@ -421,6 +488,55 @@
     await Promise.all(imgPromises);
     await new Promise((r) => setTimeout(r, 120));
     window.print();
+  }
+
+  // Trigger clean A4 print / Save as PDF (mode: "outline" | "color")
+  async function printMural(outlineCanvas, sourceCanvas, opts, onlyTile, mode) {
+    const isColor = mode === "color" && sourceCanvas;
+    const metrics = computeMuralMetrics(opts);
+    const targetMural = isColor
+      ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 2400)
+      : buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
+    const colorGuideMural =
+      opts.colorGuide !== false && sourceCanvas
+        ? isColor
+          ? targetMural
+          : buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 1800)
+        : null;
+
+    const pages = [];
+    if (onlyTile) {
+      pages.push(renderTileCanvas(targetMural, opts, onlyTile.r, onlyTile.c, 6.2));
+    } else {
+      if (opts.includeGuide !== false) {
+        pages.push(renderAssemblyMapCanvas(targetMural, opts, 5.6, colorGuideMural));
+      }
+      for (let r = 0; r < metrics.rows; r++) {
+        for (let c = 0; c < metrics.cols; c++) {
+          pages.push(renderTileCanvas(targetMural, opts, r, c, 5.6));
+        }
+      }
+    }
+
+    await mountAndPrintPages(pages, opts.orientation);
+  }
+
+  // Print compact 4-up color reference cards (4 tiles per A4 page)
+  async function printColorReferenceCards(sourceCanvas, opts) {
+    if (!sourceCanvas) return;
+    const metrics = computeMuralMetrics(opts);
+    const colorMural = buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 2200);
+    const allTiles = [];
+    for (let r = 0; r < metrics.rows; r++) {
+      for (let c = 0; c < metrics.cols; c++) {
+        allTiles.push({ r, c });
+      }
+    }
+    const pages = [];
+    for (let i = 0; i < allTiles.length; i += 4) {
+      pages.push(renderReferenceCardSheet(colorMural, opts, allTiles.slice(i, i + 4), 5.6));
+    }
+    await mountAndPrintPages(pages, opts.orientation);
   }
 
   // Lightweight zero-dependency ZIP Store packager (standard PKZIP format)
@@ -455,13 +571,12 @@
       const data = file.data;
       const crc = crc32(data);
 
-      // Local file header (30 bytes + name)
       const local = new Uint8Array(30 + nameBytes.length);
       const lv = new DataView(local.buffer);
       lv.setUint32(0, 0x04034b50, true);
       lv.setUint16(4, 20, true);
-      lv.setUint16(6, 0x0800, true); // UTF-8 flag
-      lv.setUint16(8, 0, true); // Store (PNG already compressed)
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true);
       lv.setUint16(10, 0, true);
       lv.setUint16(12, 0, true);
       lv.setUint32(14, crc, true);
@@ -471,7 +586,6 @@
       lv.setUint16(28, 0, true);
       local.set(nameBytes, 30);
 
-      // Central directory header (46 bytes + name)
       const central = new Uint8Array(46 + nameBytes.length);
       const cv = new DataView(central.buffer);
       cv.setUint32(0, 0x02014b50, true);
@@ -535,29 +649,35 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  async function downloadAllPiecesZip(outlineCanvas, sourceCanvas, opts) {
+  async function downloadAllPiecesZip(outlineCanvas, sourceCanvas, opts, mode) {
+    const isColor = mode === "color" && sourceCanvas;
     const metrics = computeMuralMetrics(opts);
-    const muralCanvas = buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
-    const colorMuralCanvas =
+    const targetMural = isColor
+      ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 2400)
+      : buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
+    const colorGuideMural =
       opts.colorGuide !== false && sourceCanvas
-        ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 1800)
+        ? isColor
+          ? targetMural
+          : buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 1800)
         : null;
     const files = [];
 
-    const guideCanvas = renderAssemblyMapCanvas(muralCanvas, opts, 5.6, colorMuralCanvas);
+    const guideCanvas = renderAssemblyMapCanvas(targetMural, opts, 5.6, colorGuideMural);
     files.push({
       name: "00_전체배치도.png",
       data: await canvasToUint8Array(guideCanvas),
     });
 
+    const prefix = isColor ? "원본컬러" : "도안";
     let seq = 1;
     for (let r = 0; r < metrics.rows; r++) {
       for (let c = 0; c < metrics.cols; c++) {
-        const tileCanvas = renderTileCanvas(muralCanvas, opts, r, c, 5.6);
+        const tileCanvas = renderTileCanvas(targetMural, opts, r, c, 5.6);
         const label = getPieceLabel(r, c, metrics.cols, opts.labelStyle === "none" ? "coord" : opts.labelStyle);
         const num = String(seq++).padStart(2, "0");
         files.push({
-          name: `${num}_조각_${label}.png`,
+          name: `${num}_${prefix}_${label}.png`,
           data: await canvasToUint8Array(tileCanvas),
         });
       }
@@ -565,17 +685,22 @@
 
     const safeTitle = (opts.title || "협동화도안").replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
     const zipBlob = createZipBlob(files);
-    triggerDownload(zipBlob, `${safeTitle}_${metrics.rows}x${metrics.cols}_협동화.zip`);
+    const suffix = isColor ? "원본컬러분할" : "협동화도안";
+    triggerDownload(zipBlob, `${safeTitle}_${metrics.rows}x${metrics.cols}_${suffix}.zip`);
   }
 
-  async function downloadSingleTilePng(outlineCanvas, sourceCanvas, opts, r, c) {
+  async function downloadSingleTilePng(outlineCanvas, sourceCanvas, opts, r, c, mode) {
+    const isColor = mode === "color" && sourceCanvas;
     const metrics = computeMuralMetrics(opts);
-    const muralCanvas = buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
-    const tileCanvas = renderTileCanvas(muralCanvas, opts, r, c, 6.2);
+    const targetMural = isColor
+      ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 2400)
+      : buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
+    const tileCanvas = renderTileCanvas(targetMural, opts, r, c, 6.2);
     const label = getPieceLabel(r, c, metrics.cols, opts.labelStyle === "none" ? "coord" : opts.labelStyle);
     const safeTitle = (opts.title || "협동화도안").replace(/[\\/:*?"<>|]/g, "_").slice(0, 32);
+    const tag = isColor ? "원본컬러" : "조각";
     tileCanvas.toBlob((blob) => {
-      if (blob) triggerDownload(blob, `${safeTitle}_조각_${label}.png`);
+      if (blob) triggerDownload(blob, `${safeTitle}_${tag}_${label}.png`);
     }, "image/png");
   }
 
@@ -593,6 +718,7 @@
     renderTileCanvas,
     renderAssemblyMapCanvas,
     printMural,
+    printColorReferenceCards,
     downloadAllPiecesZip,
     downloadSingleTilePng,
     downloadFullOutlinePng,
