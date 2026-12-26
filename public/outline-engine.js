@@ -1,10 +1,13 @@
 /**
- * 협동화 테두리선 추출 엔진 (Client-side Canvas 2D)
- * - 컬러링 도안 (DoG: Difference of Gaussians)
- * - 정밀 윤곽선 (Sobel Edge Detection)
- * - 만화·일러스트 선따기 (Adaptive Integral Threshold)
- * - 실루엣·포스터 (High-Contrast Ink)
- * + 선 굵기 조절(Morphological Dilation), 잡티 제거(Despeckle), 샘플 일러스트 생성
+ * 협동화 자동 최적화 테두리선 추출 엔진 (v4 — Self-Tuned Hybrid Coloring-Book Engine)
+ *
+ * 5종 실전 테스트(복주머니 클립아트 · 교실 웹툰 · 무테 동화 · 실사 동물 · 한옥 풍경) 기반 최적화:
+ * - Track 1 (선화·눈·글자 추출): Tight Gaussian Division (Color-Dodge Sketch)
+ *   → 기존 어두운 테두리선의 중심만 단일선으로 추출 (이중선·눈 뭉개짐 없음)
+ *   → 어두운 머리카락·칠판·밤하늘 내부는 자동으로 하얗게 비워 인쇄 토너 절감
+ * - Track 2 (무테·사진 윤곽선 추출): Edge-Preserving Bilateral + 다채널(L, R-G, B-Y) 4방향 정밀 1px NMS
+ *   → 색·명암 경계를 정확히 1px 단일선으로 추출, 기존 선 주변은 자동 억제해 이중선 방지
+ * - 연결 요소 기반 잡티 제거(Connected-Component Pruning) + 기본 선 굵기 최저(0)
  */
 (function (global) {
   "use strict";
@@ -13,242 +16,404 @@
     return v < lo ? lo : v > hi ? hi : v;
   }
 
-  function toGrayscale(rgba, w, h, contrastBoost) {
+  function extractChannels(rgba, w, h) {
     const len = w * h;
-    const gray = new Float32Array(len);
-    const factor = contrastBoost !== 0 ? (259 * (contrastBoost + 255)) / (255 * (259 - contrastBoost)) : 1;
+    const Y = new Float32Array(len);
+    const C1 = new Float32Array(len); // R - G
+    const C2 = new Float32Array(len); // 0.5*(R+G) - B
+
+    const hist = new Uint32Array(256);
     for (let i = 0, p = 0; i < len; i++, p += 4) {
       const a = rgba[p + 3] / 255;
-      // Alpha-composite onto pure white background
       const r = rgba[p] * a + 255 * (1 - a);
       const g = rgba[p + 1] * a + 255 * (1 - a);
       const b = rgba[p + 2] * a + 255 * (1 - a);
-      let lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (contrastBoost !== 0) {
-        lum = clamp(factor * (lum - 128) + 128, 0, 255);
-      }
-      gray[i] = lum;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      Y[i] = lum;
+      C1[i] = r - g;
+      C2[i] = 0.5 * (r + g) - b;
+      hist[clamp(Math.round(lum), 0, 255)]++;
     }
-    return gray;
+
+    // Gentle auto-levels only for washed-out images
+    const lowTarget = len * 0.015;
+    const highTarget = len * 0.985;
+    let acc = 0, pLow = 0, pHigh = 255;
+    for (let i = 0; i < 256; i++) {
+      acc += hist[i];
+      if (acc >= lowTarget) { pLow = i; break; }
+    }
+    acc = 0;
+    for (let i = 255; i >= 0; i--) {
+      acc += hist[i];
+      if (acc >= len - highTarget) { pHigh = i; break; }
+    }
+
+    const span = pHigh - pLow;
+    if (span > 30 && span < 205) {
+      const lo = pLow * 0.55;
+      const hi = 255 - (255 - pHigh) * 0.55;
+      const invSpan = 255 / Math.max(20, hi - lo);
+      for (let i = 0; i < len; i++) {
+        Y[i] = clamp((Y[i] - lo) * invSpan, 0, 255);
+      }
+    }
+
+    return { Y, C1, C2 };
   }
 
-  // Fast separable 1D box blur (3 passes approximates Gaussian smoothly in O(N))
-  function boxBlurH(src, dst, w, h, radius) {
-    const inv = 1 / (radius * 2 + 1);
+  // Fast separable 1D box blur (2 passes = smooth Gaussian approximation in O(N))
+  function boxBlurPass(src, dst, w, h, radius) {
+    const r = Math.max(1, Math.round(radius));
+    const tmp = new Float32Array(w * h);
+    const inv = 1 / (r * 2 + 1);
+
     for (let y = 0; y < h; y++) {
       const row = y * w;
-      let sum = src[row] * (radius + 1);
-      for (let i = 1; i <= radius; i++) {
-        sum += src[row + Math.min(w - 1, i)];
-      }
+      let sum = src[row] * (r + 1);
+      for (let i = 1; i <= r; i++) sum += src[row + Math.min(w - 1, i)];
       for (let x = 0; x < w; x++) {
-        dst[row + x] = sum * inv;
-        const left = x - radius;
-        const right = x + radius + 1;
-        sum -= src[row + (left < 0 ? 0 : left)];
-        sum += src[row + (right >= w ? w - 1 : right)];
+        tmp[row + x] = sum * inv;
+        const l = x - r;
+        const ri = x + r + 1;
+        sum -= src[row + (l < 0 ? 0 : l)];
+        sum += src[row + (ri >= w ? w - 1 : ri)];
       }
     }
-  }
 
-  function boxBlurV(src, dst, w, h, radius) {
-    const inv = 1 / (radius * 2 + 1);
     for (let x = 0; x < w; x++) {
-      let sum = src[x] * (radius + 1);
-      for (let i = 1; i <= radius; i++) {
-        sum += src[Math.min(h - 1, i) * w + x];
-      }
+      let sum = tmp[x] * (r + 1);
+      for (let i = 1; i <= r; i++) sum += tmp[Math.min(h - 1, i) * w + x];
       for (let y = 0; y < h; y++) {
         dst[y * w + x] = sum * inv;
-        const top = y - radius;
-        const bottom = y + radius + 1;
-        sum -= src[(top < 0 ? 0 : top) * w + x];
-        sum += src[(bottom >= h ? h - 1 : bottom) * w + x];
+        const t = y - r;
+        const b = y + r + 1;
+        sum -= tmp[(t < 0 ? 0 : t) * w + x];
+        sum += tmp[(b >= h ? h - 1 : b) * w + x];
       }
     }
   }
 
-  function gaussianApprox(gray, w, h, radius) {
+  function gaussianBlur(src, w, h, radius) {
+    const a = new Float32Array(w * h);
+    const b = new Float32Array(w * h);
+    boxBlurPass(src, a, w, h, radius);
+    boxBlurPass(a, b, w, h, radius);
+    return b;
+  }
+
+  // O(N) sliding-window max filter (used for binary mask dilation)
+  function maxFilterMask(bin, w, h, radius) {
     const r = Math.max(1, Math.round(radius));
-    let a = new Float32Array(gray);
-    let b = new Float32Array(w * h);
-    for (let pass = 0; pass < 2; pass++) {
-      boxBlurH(a, b, w, h, r);
-      boxBlurV(b, a, w, h, r);
-    }
-    return a;
-  }
+    const len = w * h;
+    const tmp = new Uint8Array(len);
+    const dst = new Uint8Array(len);
 
-  function runDoG(gray, w, h, opts) {
-    const smooth = clamp(Number(opts.smooth) || 3, 1, 10);
-    const sensitivity = clamp(Number(opts.sensitivity) || 55, 1, 100);
-
-    const r1 = Math.max(1, Math.round(smooth * 0.55));
-    const r2 = Math.max(r1 + 1, Math.round(smooth * 1.45 + 1));
-
-    const g1 = gaussianApprox(gray, w, h, r1);
-    const g2 = gaussianApprox(gray, w, h, r2);
-
-    // Higher sensitivity => lower threshold => more lines detected
-    const thresh = 22 - (sensitivity / 100) * 19.5; // range ~2.5 to 22
-    const softBand = 5.5;
-    const out = new Uint8Array(w * h);
-
-    for (let i = 0; i < out.length; i++) {
-      // Dark strokes appear where g2 (wider blur) is brighter than g1 (tighter blur)
-      const diff = g2[i] - g1[i];
-      if (diff <= thresh) {
-        out[i] = 255;
-      } else if (diff >= thresh + softBand) {
-        out[i] = 0;
-      } else {
-        const t = (diff - thresh) / softBand;
-        out[i] = Math.round(255 * (1 - t));
+    // Horizontal dilation
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let count = 0;
+      for (let x = 0; x <= Math.min(w - 1, r); x++) {
+        if (bin[row + x] === 0) count++;
       }
-    }
-    return out;
-  }
-
-  function runSobel(gray, w, h, opts) {
-    const smooth = clamp(Number(opts.smooth) || 3, 1, 10);
-    const sensitivity = clamp(Number(opts.sensitivity) || 55, 1, 100);
-    const blurred = smooth >= 2 ? gaussianApprox(gray, w, h, Math.max(1, Math.round(smooth * 0.6))) : gray;
-
-    const out = new Uint8Array(w * h);
-    out.fill(255);
-
-    const thresh = 150 - (sensitivity / 100) * 132; // ~18 to 150
-    const softBand = 28;
-
-    for (let y = 1; y < h - 1; y++) {
-      const ym1 = (y - 1) * w;
-      const y0 = y * w;
-      const yp1 = (y + 1) * w;
-      for (let x = 1; x < w - 1; x++) {
-        const tl = blurred[ym1 + x - 1];
-        const tc = blurred[ym1 + x];
-        const tr = blurred[ym1 + x + 1];
-        const ml = blurred[y0 + x - 1];
-        const mr = blurred[y0 + x + 1];
-        const bl = blurred[yp1 + x - 1];
-        const bc = blurred[yp1 + x];
-        const br = blurred[yp1 + x + 1];
-
-        const gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
-        const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-        const mag = Math.sqrt(gx * gx + gy * gy) * 0.45;
-
-        if (mag <= thresh) {
-          out[y0 + x] = 255;
-        } else if (mag >= thresh + softBand) {
-          out[y0 + x] = 0;
-        } else {
-          const t = (mag - thresh) / softBand;
-          out[y0 + x] = Math.round(255 * (1 - t));
-        }
-      }
-    }
-    return out;
-  }
-
-  function runAdaptiveManga(gray, w, h, opts) {
-    const smooth = clamp(Number(opts.smooth) || 3, 1, 10);
-    const sensitivity = clamp(Number(opts.sensitivity) || 55, 1, 100);
-    const src = smooth >= 2 ? gaussianApprox(gray, w, h, Math.max(1, Math.floor(smooth * 0.4))) : gray;
-
-    // Build summed-area table (Integral Image)
-    const stride = w + 1;
-    const sat = new Float64Array((w + 1) * (h + 1));
-    for (let y = 1; y <= h; y++) {
-      let rowSum = 0;
-      const srcRow = (y - 1) * w;
-      const curRow = y * stride;
-      const prevRow = (y - 1) * stride;
-      for (let x = 1; x <= w; x++) {
-        rowSum += src[srcRow + x - 1];
-        sat[curRow + x] = sat[prevRow + x] + rowSum;
+      for (let x = 0; x < w; x++) {
+        tmp[row + x] = count > 0 ? 1 : 0;
+        const outL = x - r;
+        const inR = x + r + 1;
+        if (outL >= 0 && bin[row + outL] === 0) count--;
+        if (inR < w && bin[row + inR] === 0) count++;
       }
     }
 
-    const radius = Math.max(4, Math.round(smooth * 2.4 + 4));
-    const bias = 24 - (sensitivity / 100) * 20; // 4..24
-    const out = new Uint8Array(w * h);
+    // Vertical dilation
+    for (let x = 0; x < w; x++) {
+      let count = 0;
+      for (let y = 0; y <= Math.min(h - 1, r); y++) {
+        if (tmp[y * w + x]) count++;
+      }
+      for (let y = 0; y < h; y++) {
+        dst[y * w + x] = count > 0 ? 1 : 0;
+        const outT = y - r;
+        const inB = y + r + 1;
+        if (outT >= 0 && tmp[outT * w + x]) count--;
+        if (inB < h && tmp[inB * w + x]) count++;
+      }
+    }
+    return dst;
+  }
+
+  // Fast separable 1D bilateral filter (edge-preserving smoothing)
+  function bilateral1D(src, w, h, radius, sigmaR) {
+    const r = Math.max(1, Math.round(radius));
+    const len = w * h;
+    const tmp = new Float32Array(len);
+    const dst = new Float32Array(len);
+    const invTwoSigR2 = 1 / (2 * sigmaR * sigmaR);
+    const invTwoSigS2 = 1 / (2 * Math.max(1, r * 0.75) * Math.max(1, r * 0.75));
+
+    const sWeights = new Float32Array(r + 1);
+    for (let k = 0; k <= r; k++) sWeights[k] = Math.exp(-(k * k) * invTwoSigS2);
+
+    const rLut = new Float32Array(512);
+    for (let d = 0; d < 512; d++) rLut[d] = Math.exp(-(d * d) * invTwoSigR2);
 
     for (let y = 0; y < h; y++) {
-      const y1 = Math.max(0, y - radius);
-      const y2 = Math.min(h, y + radius + 1);
-      const r1 = y1 * stride;
-      const r2 = y2 * stride;
       const row = y * w;
       for (let x = 0; x < w; x++) {
-        const x1 = Math.max(0, x - radius);
-        const x2 = Math.min(w, x + radius + 1);
-        const area = (x2 - x1) * (y2 - y1);
-        const sum = sat[r2 + x2] - sat[r1 + x2] - sat[r2 + x1] + sat[r1 + x1];
-        const localMean = sum / area;
-        const diff = localMean - src[row + x];
-        if (diff <= bias) {
-          out[row + x] = 255;
-        } else if (diff >= bias + 12) {
-          out[row + x] = 0;
-        } else {
-          out[row + x] = Math.round(255 * (1 - (diff - bias) / 12));
+        const center = src[row + x];
+        let wSum = 1, vSum = center;
+        for (let k = 1; k <= r; k++) {
+          const sw = sWeights[k];
+          const vl = src[row + (x - k >= 0 ? x - k : 0)];
+          const vr = src[row + (x + k < w ? x + k : w - 1)];
+          const wl = sw * rLut[Math.min(511, Math.abs(vl - center) | 0)];
+          const wr = sw * rLut[Math.min(511, Math.abs(vr - center) | 0)];
+          vSum += vl * wl + vr * wr;
+          wSum += wl + wr;
+        }
+        tmp[row + x] = vSum / wSum;
+      }
+    }
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const center = tmp[row + x];
+        let wSum = 1, vSum = center;
+        for (let k = 1; k <= r; k++) {
+          const sw = sWeights[k];
+          const vt = tmp[(y - k >= 0 ? y - k : 0) * w + x];
+          const vb = tmp[(y + k < h ? y + k : h - 1) * w + x];
+          const wt = sw * rLut[Math.min(511, Math.abs(vt - center) | 0)];
+          const wb = sw * rLut[Math.min(511, Math.abs(vb - center) | 0)];
+          vSum += vt * wt + vb * wb;
+          wSum += wt + wb;
+        }
+        dst[row + x] = vSum / wSum;
+      }
+    }
+
+    return dst;
+  }
+
+  /**
+   * Track 1: Tight Gaussian Division (Color-Dodge Sketch Valley Extractor)
+   * - Extracts true thin dark strokes (drawn outlines, eyes, smile, text) as clean single strokes!
+   * - Leaves wide dark fills (dark brown hair, chalkboard, night sky, dark clothes) PURE WHITE!
+   */
+  function computeSketchDivision(Y, w, h, radius) {
+    const bg = gaussianBlur(Y, w, h, radius);
+    const len = w * h;
+    const score = new Float32Array(len);
+
+    for (let i = 0; i < len; i++) {
+      const b = bg[i];
+      const y = Y[i];
+      if (y >= b || b < 22) continue;
+      const drop = b - y;
+      // Color-dodge darkness ratio weighted by genuine luminance drop
+      const ratio = drop / Math.max(36, b);
+      // Attenuate faint low-contrast shadows in already-bright regions
+      score[i] = ratio * Math.min(1, drop / 24) * 255;
+    }
+    return score;
+  }
+
+  /**
+   * 3-Way Auto-Classification:
+   * - "outlined": Illustrations/clipart/webtoons with genuine thin dark outlines
+   * - "lineless": Flat/storybook/watercolor illustrations without dark outlines
+   * - "photo": Natural photographs with rich textures/gradients
+   */
+  function classifyImage(Y, C1, C2, sketchScore, w, h) {
+    let flatCount = 0;
+    let darkInkStrokeCount = 0;
+    let microNoiseSum = 0;
+    let total = 0;
+    const step = Math.max(1, Math.floor(Math.min(w, h) / 220));
+
+    for (let y = 2; y < h - 2; y += step) {
+      const row = y * w;
+      for (let x = 2; x < w - 2; x += step) {
+        const idx = row + x;
+        const v = Y[idx];
+        const gY = Math.abs(Y[idx + 1] - Y[idx - 1]) + Math.abs(Y[idx + w] - Y[idx - w]);
+        const gC = Math.abs(C1[idx + 1] - C1[idx - 1]) + Math.abs(C2[idx + 1] - C2[idx - 1]);
+        if (gY < 10 && gC < 14) flatCount++;
+
+        const avg4 = 0.25 * (Y[idx - 1] + Y[idx + 1] + Y[idx - w] + Y[idx + w]);
+        microNoiseSum += Math.abs(v - avg4);
+
+        // True drawn outline pixel: genuinely dark (Y < 92) AND sharply darker than local Gaussian avg
+        if (v < 92 && sketchScore[idx] > 48) {
+          darkInkStrokeCount++;
+        }
+        total++;
+      }
+    }
+
+    const flatRatio = flatCount / Math.max(1, total);
+    const inkStrokeRatio = darkInkStrokeCount / Math.max(1, total);
+    const textureLevel = microNoiseSum / Math.max(1, total);
+
+    let kind, label;
+    if (flatRatio > 0.44 && inkStrokeRatio > 0.028 && textureLevel < 7.5) {
+      kind = "outlined";
+      label = "선화·일러스트 자동 감지";
+    } else if (flatRatio > 0.48 && textureLevel < 5.2) {
+      kind = "lineless";
+      label = "무테 일러스트 자동 감지";
+    } else {
+      kind = "photo";
+      label = "실사 사진 자동 감지";
+    }
+
+    return { kind, label, flatRatio, inkStrokeRatio, textureLevel };
+  }
+
+  /**
+   * Track 2: Multi-Channel Gradient + Strict 4-Direction Canny NMS -> EXACT 1px single contours!
+   */
+  function multiChannelNMS(Y, C1, C2, w, h) {
+    const len = w * h;
+    const mag = new Float32Array(len);
+    const dir = new Uint8Array(len);
+
+    for (let y = 1; y < h - 1; y++) {
+      const ym = (y - 1) * w;
+      const y0 = y * w;
+      const yp = (y + 1) * w;
+      for (let x = 1; x < w - 1; x++) {
+        const gYx = (-Y[ym + x - 1] + Y[ym + x + 1] - 2 * Y[y0 + x - 1] + 2 * Y[y0 + x + 1] - Y[yp + x - 1] + Y[yp + x + 1]) * 0.25;
+        const gYy = (-Y[ym + x - 1] - 2 * Y[ym + x] - Y[ym + x + 1] + Y[yp + x - 1] + 2 * Y[yp + x] + Y[yp + x + 1]) * 0.25;
+        const mY = Math.hypot(gYx, gYy);
+
+        const g1x = (-C1[ym + x - 1] + C1[ym + x + 1] - 2 * C1[y0 + x - 1] + 2 * C1[y0 + x + 1] - C1[yp + x - 1] + C1[yp + x + 1]) * 0.15;
+        const g1y = (-C1[ym + x - 1] - 2 * C1[ym + x] - C1[ym + x + 1] + C1[yp + x - 1] + 2 * C1[yp + x] + C1[yp + x + 1]) * 0.15;
+        const m1 = Math.hypot(g1x, g1y);
+
+        const g2x = (-C2[ym + x - 1] + C2[ym + x + 1] - 2 * C2[y0 + x - 1] + 2 * C2[y0 + x + 1] - C2[yp + x - 1] + C2[yp + x + 1]) * 0.15;
+        const g2y = (-C2[ym + x - 1] - 2 * C2[ym + x] - C2[ym + x + 1] + C2[yp + x - 1] + 2 * C2[yp + x] + C2[yp + x + 1]) * 0.15;
+        const m2 = Math.hypot(g2x, g2y);
+
+        let m = mY, gx = gYx, gy = gYy;
+        if (m1 > m) { m = m1; gx = g1x; gy = g1y; }
+        if (m2 > m) { m = m2; gx = g2x; gy = g2y; }
+
+        mag[y0 + x] = m;
+        if (m > 3) {
+          let angle = Math.atan2(gy, gx) * (180 / Math.PI);
+          if (angle < 0) angle += 180;
+          if (angle < 22.5 || angle >= 157.5) dir[y0 + x] = 0;
+          else if (angle < 67.5) dir[y0 + x] = 1;
+          else if (angle < 112.5) dir[y0 + x] = 2;
+          else dir[y0 + x] = 3;
         }
       }
     }
-    return out;
-  }
 
-  function runPosterInk(gray, w, h, opts) {
-    const sobel = runSobel(gray, w, h, opts);
-    const smooth = clamp(Number(opts.smooth) || 3, 1, 10);
-    const sensitivity = clamp(Number(opts.sensitivity) || 55, 1, 100);
-    const blurred = gaussianApprox(gray, w, h, Math.max(1, Math.round(smooth * 0.9)));
-    const darkCutoff = 40 + (sensitivity / 100) * 65;
-
-    const out = new Uint8Array(w * h);
-    for (let i = 0; i < out.length; i++) {
-      const ink = blurred[i] < darkCutoff ? 0 : 255;
-      out[i] = Math.min(sobel[i], ink);
+    const nms = new Float32Array(len);
+    for (let y = 1; y < h - 1; y++) {
+      const y0 = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = y0 + x;
+        const m = mag[idx];
+        if (m <= 3) continue;
+        let n1, n2;
+        switch (dir[idx]) {
+          case 0: n1 = mag[idx - 1]; n2 = mag[idx + 1]; break;
+          case 1: n1 = mag[idx - w - 1]; n2 = mag[idx + w + 1]; break;
+          case 2: n1 = mag[idx - w]; n2 = mag[idx + w]; break;
+          default: n1 = mag[idx - w + 1]; n2 = mag[idx + w - 1]; break;
+        }
+        if (m >= n1 && m >= n2) nms[idx] = m;
+      }
     }
+    return nms;
+  }
+
+  function hysteresisThreshold(response, w, h, highThresh, lowThresh) {
+    const len = w * h;
+    const state = new Uint8Array(len);
+    const queue = new Int32Array(len);
+    let head = 0, tail = 0;
+
+    for (let i = 0; i < len; i++) {
+      const v = response[i];
+      if (v >= highThresh) {
+        state[i] = 2;
+        queue[tail++] = i;
+      } else if (v >= lowThresh) {
+        state[i] = 1;
+      }
+    }
+
+    const offsets = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x === 0 || x === w - 1 || y === 0 || y === h - 1) continue;
+      for (let k = 0; k < 8; k++) {
+        const n = idx + offsets[k];
+        if (state[n] === 1) {
+          state[n] = 2;
+          queue[tail++] = n;
+        }
+      }
+    }
+
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i++) out[i] = state[i] === 2 ? 0 : 255;
     return out;
   }
 
-  // Remove isolated dark speckles (8-neighbor connectivity filter)
-  function despeckle(buf, w, h, passes) {
-    let cur = buf;
-    for (let p = 0; p < passes; p++) {
-      const next = new Uint8Array(cur);
-      for (let y = 1; y < h - 1; y++) {
-        const row = y * w;
-        for (let x = 1; x < w - 1; x++) {
-          const idx = row + x;
-          if (cur[idx] >= 200) continue;
-          let darkNeighbors = 0;
-          if (cur[idx - w - 1] < 185) darkNeighbors++;
-          if (cur[idx - w] < 185) darkNeighbors++;
-          if (cur[idx - w + 1] < 185) darkNeighbors++;
-          if (cur[idx - 1] < 185) darkNeighbors++;
-          if (cur[idx + 1] < 185) darkNeighbors++;
-          if (cur[idx + w - 1] < 185) darkNeighbors++;
-          if (cur[idx + w] < 185) darkNeighbors++;
-          if (cur[idx + w + 1] < 185) darkNeighbors++;
-          if (darkNeighbors <= 2) {
-            next[idx] = 255;
+  function pruneSmallComponents(bin, w, h, minArea) {
+    if (minArea <= 1) return bin;
+    const len = w * h;
+    const visited = new Uint8Array(len);
+    const queue = new Int32Array(len);
+    const comp = new Int32Array(minArea + 2);
+    const offsets = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
+
+    for (let i = 0; i < len; i++) {
+      if (bin[i] >= 180 || visited[i]) continue;
+      let head = 0, tail = 0, count = 0;
+      visited[i] = 1;
+      queue[tail++] = i;
+      let keep = false;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        if (count < minArea) comp[count] = cur;
+        count++;
+        if (count >= minArea) keep = true;
+
+        const x = cur % w;
+        const y = (cur - x) / w;
+        if (x === 0 || x === w - 1 || y === 0 || y === h - 1) continue;
+        for (let k = 0; k < 8; k++) {
+          const n = cur + offsets[k];
+          if (!visited[n] && bin[n] < 180) {
+            visited[n] = 1;
+            queue[tail++] = n;
           }
         }
       }
-      cur = next;
+
+      if (!keep) {
+        for (let k = 0; k < count; k++) bin[comp[k]] = 255;
+      }
     }
-    return cur;
+    return bin;
   }
 
-  // Thicken black lines using min-filter (morphological dilation of dark ink)
-  function thickenLines(buf, w, h, amount) {
-    const steps = clamp(Math.round(amount), 0, 4);
+  function thickenLines(buf, w, h, steps) {
+    const n = clamp(Math.round(steps), 0, 3);
     let cur = buf;
-    for (let s = 0; s < steps; s++) {
+    for (let s = 0; s < n; s++) {
       const next = new Uint8Array(cur);
+      const useDiag = s >= 1;
       for (let y = 1; y < h - 1; y++) {
         const row = y * w;
         for (let x = 1; x < w - 1; x++) {
@@ -258,7 +423,7 @@
           if (cur[idx + 1] < m) m = cur[idx + 1];
           if (cur[idx - w] < m) m = cur[idx - w];
           if (cur[idx + w] < m) m = cur[idx + w];
-          if (s >= 1) {
+          if (useDiag) {
             if (cur[idx - w - 1] < m) m = cur[idx - w - 1];
             if (cur[idx - w + 1] < m) m = cur[idx - w + 1];
             if (cur[idx + w - 1] < m) m = cur[idx + w - 1];
@@ -272,8 +437,208 @@
     return cur;
   }
 
-  function extractOutline(sourceCanvas, targetCanvas, options) {
+  // Ultra-clean subtle anti-aliasing that preserves 1px thin crispness
+  function crispAntiAlias(bin, w, h) {
+    const out = new Uint8Array(bin);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        if (bin[idx] === 0) {
+          out[idx] = 15;
+        } else {
+          let n4 = 0;
+          if (bin[idx - 1] === 0) n4++;
+          if (bin[idx + 1] === 0) n4++;
+          if (bin[idx - w] === 0) n4++;
+          if (bin[idx + w] === 0) n4++;
+          out[idx] = n4 >= 3 ? 130 : n4 === 2 ? 208 : 255;
+        }
+      }
+    }
+    return out;
+  }
+
+  function computeAdaptiveThreshold(response, targetFraction, floorThresh, ceilThresh) {
+    const bins = new Uint32Array(256);
+    const total = response.length;
+    for (let i = 0; i < total; i++) {
+      const v = response[i];
+      if (v > 1) bins[Math.min(255, v | 0)]++;
+    }
+    const targetCount = Math.max(80, Math.round(total * targetFraction));
+    let acc = 0;
+    for (let b = 255; b >= 1; b--) {
+      acc += bins[b];
+      if (acc >= targetCount) return clamp(b, floorThresh, ceilThresh || 255);
+    }
+    return floorThresh;
+  }
+
+  // Gentle 4-neighbor cross reinforcement (turns 1px hairlines into crisp ~1.8px smooth pen strokes without bloating)
+  function crossReinforce(bin, w, h) {
+    const out = new Uint8Array(bin);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        if (bin[idx] === 0) continue;
+        // Fill right & bottom neighbor of 1px strokes for clean, even pen weight
+        if (bin[idx - 1] === 0 || bin[idx - w] === 0) {
+          out[idx] = 0;
+        }
+      }
+    }
+    return out;
+  }
+
+  function extractFromRgba(rgba, w, h, options) {
     const opts = options || {};
+    const len = w * h;
+    const preset = opts.preset || "auto"; // "auto" | "simple" | "detail"
+    const fineShift = clamp(Number(opts.fineDetail) || 0, -35, 35);
+    const extraClean = clamp(Number(opts.cleanLevel) || 0, 0, 3);
+    const resScale = Math.max(w, h) / 1000;
+
+    const { Y, C1, C2 } = extractChannels(rgba, w, h);
+
+    // Tight Gaussian Division (radius ~5.5px at 1000px) -> solid drawn lines while keeping dark hair/chalkboard white
+    const divRadius = Math.max(4, Math.round(5.6 * resScale));
+    const sketchScore = computeSketchDivision(Y, w, h, divRadius);
+    const analysis = classifyImage(Y, C1, C2, sketchScore, w, h);
+
+    let lines;
+
+    if (analysis.kind === "outlined") {
+      // === MODE A: Outlined Illustration / Clipart / Webtoon ===
+      // If low-res upscaled clipart (very low micro-texture), apply 1px smooth pass to eliminate staircase beading!
+      const isLowResUpscaled = analysis.textureLevel < 1.6;
+      const Ywork = isLowResUpscaled ? gaussianBlur(Y, w, h, 1) : Y;
+      const scoreWork = isLowResUpscaled ? computeSketchDivision(Ywork, w, h, Math.max(5, Math.round(6.5 * resScale))) : sketchScore;
+
+      const shiftFactor = 1 - fineShift / 85;
+      const baseHi = isLowResUpscaled
+        ? (preset === "simple" ? 48 : preset === "detail" ? 28 : 36)
+        : (preset === "simple" ? 62 : preset === "detail" ? 34 : 46);
+      const hi = clamp(baseHi * shiftFactor, 18, 110);
+      const lo = hi * (isLowResUpscaled ? 0.42 : 0.52);
+
+      // Track 1: Crisp single-line extraction of existing dark strokes
+      const track1 = hysteresisThreshold(scoreWork, w, h, hi, lo);
+
+      // Track 2: 1px NMS ONLY for lineless boundaries (white clouds, light pastel borders, chalk drawings)
+      const sY = bilateral1D(Ywork, w, h, 2, 18);
+      const sC1 = bilateral1D(C1, w, h, 2, 24);
+      const sC2 = bilateral1D(C2, w, h, 2, 24);
+      const nms = multiChannelNMS(sY, sC1, sC2, w, h);
+
+      const suppressR = Math.max(3, Math.round(4.2 * resScale));
+      const drawnMask = maxFilterMask(track1, w, h, suppressR);
+      const cleanNms = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        if (!drawnMask[i]) cleanNms[i] = nms[i];
+      }
+
+      const edgeHi = clamp((preset === "simple" ? 38 : preset === "detail" ? 20 : 28) * shiftFactor, 12, 65);
+      const track2 = hysteresisThreshold(cleanNms, w, h, edgeHi, edgeHi * 0.52);
+
+      lines = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        lines[i] = track1[i] === 0 || track2[i] === 0 ? 0 : 255;
+      }
+
+      const baseMinArea = preset === "simple" ? 18 : preset === "detail" ? 4 : 8;
+      const minArea = Math.round(baseMinArea * (resScale * resScale) * (1 + extraClean * 0.7));
+      lines = pruneSmallComponents(lines, w, h, minArea);
+
+    } else if (analysis.kind === "lineless") {
+      // === MODE B: Lineless Storybook / Watercolor / Flat Illustration ===
+      const bR = preset === "simple" ? 3 : 2;
+      const bSig = preset === "simple" ? 28 : preset === "detail" ? 16 : 22;
+      const sY = bilateral1D(Y, w, h, bR, bSig);
+      const sC1 = bilateral1D(C1, w, h, bR, bSig * 1.25);
+      const sC2 = bilateral1D(C2, w, h, bR, bSig * 1.25);
+
+      const nms = multiChannelNMS(sY, sC1, sC2, w, h);
+
+      let targetFrac = preset === "simple" ? 0.024 : preset === "detail" ? 0.056 : 0.038;
+      targetFrac = clamp(targetFrac + (fineShift / 100) * 0.045, 0.012, 0.1);
+      const nmsHi = computeAdaptiveThreshold(nms, targetFrac, 11, 45);
+      const track2 = hysteresisThreshold(nms, w, h, nmsHi, Math.max(6, nmsHi * 0.45));
+
+      const t1Hi = clamp((preset === "simple" ? 95 : preset === "detail" ? 58 : 74) * (1 - fineShift / 90), 38, 130);
+      const track1 = hysteresisThreshold(sketchScore, w, h, t1Hi, t1Hi * 0.55);
+
+      lines = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        lines[i] = track1[i] === 0 || track2[i] === 0 ? 0 : 255;
+      }
+
+      const baseMinArea = preset === "simple" ? 22 : preset === "detail" ? 6 : 12;
+      const minArea = Math.round(baseMinArea * (resScale * resScale) * (1 + extraClean * 0.65));
+      lines = pruneSmallComponents(lines, w, h, minArea);
+
+    } else {
+      // === MODE C: Real Photograph (Animals, People, Scenery, Architecture) ===
+      const bR = preset === "simple" ? 4 : preset === "detail" ? 2 : 3;
+      const bSig = preset === "simple" ? 38 : preset === "detail" ? 22 : 29;
+
+      let sY = bilateral1D(Y, w, h, bR, bSig);
+      sY = bilateral1D(sY, w, h, Math.max(2, bR), bSig * 0.85);
+      const sC1 = bilateral1D(C1, w, h, Math.max(2, bR - 1), bSig * 1.2);
+      const sC2 = bilateral1D(C2, w, h, Math.max(2, bR - 1), bSig * 1.2);
+
+      const nms = multiChannelNMS(sY, sC1, sC2, w, h);
+
+      let targetFrac = preset === "simple" ? 0.025 : preset === "detail" ? 0.062 : 0.044;
+      targetFrac = clamp(targetFrac + (fineShift / 100) * 0.045, 0.012, 0.12);
+      const hi = computeAdaptiveThreshold(nms, targetFrac, 12, 50);
+      const lo = Math.max(6, hi * 0.4);
+
+      lines = hysteresisThreshold(nms, w, h, hi, lo);
+
+      // Prune stray grass/foliage/fur fragments cleanly BEFORE reinforcing pen line
+      const baseMinArea = preset === "simple" ? 40 : preset === "detail" ? 12 : 24;
+      const minArea = Math.round(baseMinArea * (resScale * resScale) * (1 + extraClean * 0.65));
+      lines = pruneSmallComponents(lines, w, h, minArea);
+
+      // Smooth ~1.8px pen reinforcement so 1px photo contours stay clearly visible when printed on A4
+      lines = crossReinforce(lines, w, h);
+    }
+
+    // Default thickness = 0 (최저: 가장 얇고 또렷한 선!)
+    const thickness = clamp(opts.thickness != null ? Number(opts.thickness) : 0, 0, 3);
+    if (thickness > 0) {
+      lines = thickenLines(lines, w, h, thickness);
+    }
+
+    lines = crispAntiAlias(lines, w, h);
+
+    const darkness = clamp(Number(opts.lineDarkness) || 95, 40, 100) / 100;
+    const invert = Boolean(opts.invert);
+    const outRgba = new Uint8ClampedArray(len * 4);
+    let inkPixels = 0;
+
+    for (let i = 0, p = 0; i < len; i++, p += 4) {
+      let v = Math.round(255 - (255 - lines[i]) * darkness);
+      if (v < 160) inkPixels++;
+      if (invert) v = 255 - v;
+      outRgba[p] = v;
+      outRgba[p + 1] = v;
+      outRgba[p + 2] = v;
+      outRgba[p + 3] = 255;
+    }
+
+    return {
+      rgba: outRgba,
+      analysis: {
+        ...analysis,
+        inkRatio: inkPixels / len,
+      },
+    };
+  }
+
+  function extractOutline(sourceCanvas, targetCanvas, options) {
     const w = sourceCanvas.width;
     const h = sourceCanvas.height;
     targetCanvas.width = w;
@@ -283,64 +648,25 @@
     const tctx = targetCanvas.getContext("2d", { willReadFrequently: true });
     const srcImg = sctx.getImageData(0, 0, w, h);
 
-    const contrast = clamp(Number(opts.contrast) || 0, -60, 80);
-    const gray = toGrayscale(srcImg.data, w, h, contrast);
-
-    let lineBuf;
-    switch (opts.mode) {
-      case "sobel":
-        lineBuf = runSobel(gray, w, h, opts);
-        break;
-      case "manga":
-        lineBuf = runAdaptiveManga(gray, w, h, opts);
-        break;
-      case "poster":
-        lineBuf = runPosterInk(gray, w, h, opts);
-        break;
-      case "coloring":
-      default:
-        lineBuf = runDoG(gray, w, h, opts);
-        break;
-    }
-
-    const despecklePasses = clamp(Number(opts.despeckle) || 0, 0, 3);
-    if (despecklePasses > 0) {
-      lineBuf = despeckle(lineBuf, w, h, despecklePasses);
-    }
-
-    const thickness = clamp(Number(opts.thickness) || 0, 0, 4);
-    if (thickness > 0) {
-      lineBuf = thickenLines(lineBuf, w, h, thickness);
-    }
-
-    const darkness = clamp(Number(opts.lineDarkness) || 100, 40, 100) / 100;
-    const invert = Boolean(opts.invert);
-    const outImg = tctx.createImageData(w, h);
-    const dst = outImg.data;
-
-    for (let i = 0, p = 0; i < lineBuf.length; i++, p += 4) {
-      let v = lineBuf[i];
-      // Adjust ink darkness (keeps white at 255, softens pure black if darkness < 1)
-      v = Math.round(255 - (255 - v) * darkness);
-      if (invert) v = 255 - v;
-      dst[p] = v;
-      dst[p + 1] = v;
-      dst[p + 2] = v;
-      dst[p + 3] = 255;
-    }
-
+    const { rgba, analysis } = extractFromRgba(srcImg.data, w, h, options);
+    const outImg = new ImageData(rgba, w, h);
     tctx.putImageData(outImg, 0, 0);
-    return targetCanvas;
+    return { canvas: targetCanvas, analysis };
   }
 
-  // Transform source image (rotate / flip / cap resolution for crisp speed)
   function prepareSourceCanvas(img, rotationDeg, flipH, maxEdge) {
-    const cap = maxEdge || 1400;
+    const cap = maxEdge || 1200;
+    const minTarget = 960;
     const rot = ((rotationDeg % 360) + 360) % 360;
     const swapped = rot === 90 || rot === 270;
     const iw = img.naturalWidth || img.width;
     const ih = img.naturalHeight || img.height;
-    const scale = Math.min(1, cap / Math.max(iw, ih));
+    const longest = Math.max(iw, ih);
+
+    let scale = 1;
+    if (longest > cap) scale = cap / longest;
+    else if (longest < minTarget) scale = Math.min(2.4, minTarget / longest);
+
     const sw = Math.max(1, Math.round(iw * scale));
     const sh = Math.max(1, Math.round(ih * scale));
 
@@ -348,6 +674,8 @@
     canvas.width = swapped ? sh : sw;
     canvas.height = swapped ? sw : sh;
     const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -360,7 +688,7 @@
     return canvas;
   }
 
-  // Rich built-in classroom sample artworks (zero external image links)
+  // Built-in classroom sample artworks
   function createSampleCanvas(key, width, height) {
     const w = width || 1120;
     const h = height || 840;
@@ -374,14 +702,12 @@
     ctx.scale(sx, sy);
 
     if (key === "space") {
-      // Sky gradient
       const sky = ctx.createLinearGradient(0, 0, 0, 840);
       sky.addColorStop(0, "#1d2754");
       sky.addColorStop(1, "#3d4f94");
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, 1120, 840);
 
-      // Stars
       ctx.fillStyle = "#ffe58f";
       const stars = [
         [130, 120, 16], [280, 90, 10], [490, 110, 14], [790, 100, 18],
@@ -404,7 +730,6 @@
         ctx.stroke();
       });
 
-      // Ringed Planet (Saturn)
       ctx.save();
       ctx.translate(230, 250);
       ctx.fillStyle = "#f2a65a";
@@ -427,7 +752,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Earth at bottom left
       ctx.fillStyle = "#4fa3e3";
       ctx.strokeStyle = "#161b33";
       ctx.lineWidth = 7;
@@ -445,7 +769,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Moon top right
       ctx.fillStyle = "#f5efd8";
       ctx.beginPath();
       ctx.arc(910, 250, 92, 0, Math.PI * 2);
@@ -459,11 +782,9 @@
         ctx.stroke();
       });
 
-      // Center Rocket
       ctx.save();
       ctx.translate(570, 430);
       ctx.rotate(0.45);
-      // Flame
       ctx.fillStyle = "#ff7b47";
       ctx.beginPath();
       ctx.moveTo(-42, 145);
@@ -478,7 +799,6 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Fins
       ctx.fillStyle = "#e05344";
       ctx.beginPath();
       ctx.moveTo(-78, 50);
@@ -494,7 +814,6 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Body
       ctx.fillStyle = "#f7f9fc";
       ctx.beginPath();
       ctx.moveTo(0, -210);
@@ -504,7 +823,6 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Nose cap
       ctx.fillStyle = "#e05344";
       ctx.beginPath();
       ctx.moveTo(0, -210);
@@ -514,7 +832,6 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Window
       ctx.fillStyle = "#79d2f5";
       ctx.beginPath();
       ctx.arc(0, -10, 44, 0, Math.PI * 2);
@@ -522,7 +839,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Cute Astronaut Wave
       ctx.save();
       ctx.translate(840, 600);
       ctx.fillStyle = "#ffffff";
@@ -543,20 +859,17 @@
       ctx.stroke();
       ctx.restore();
     } else if (key === "forest") {
-      // Sky
       ctx.fillStyle = "#dff1ff";
       ctx.fillRect(0, 0, 1120, 840);
       ctx.strokeStyle = "#222938";
       ctx.lineWidth = 6;
 
-      // Sun
       ctx.fillStyle = "#ffd75e";
       ctx.beginPath();
       ctx.arc(170, 150, 68, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Clouds
       const drawCloud = (cx, cy, s) => {
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
@@ -570,7 +883,6 @@
       drawCloud(760, 145, 1.15);
       drawCloud(360, 120, 0.85);
 
-      // Rolling Hills
       ctx.fillStyle = "#9ad97d";
       ctx.beginPath();
       ctx.moveTo(0, 600);
@@ -592,7 +904,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Big Tree Trunk
       ctx.fillStyle = "#9c6644";
       ctx.beginPath();
       ctx.moveTo(495, 670);
@@ -603,7 +914,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Tree Canopy
       const puffs = [
         [560, 275, 130], [420, 325, 112], [700, 325, 112],
         [455, 215, 95], [665, 215, 95], [560, 170, 98],
@@ -616,7 +926,6 @@
         ctx.stroke();
       });
 
-      // Apples on tree
       ctx.fillStyle = "#e6534b";
       [[440, 310], [560, 240], [670, 300], [505, 360], [620, 355]].forEach(([x, y]) => {
         ctx.beginPath();
@@ -625,7 +934,6 @@
         ctx.stroke();
       });
 
-      // Friendly Bear on left
       ctx.save();
       ctx.translate(250, 620);
       ctx.fillStyle = "#c08552";
@@ -649,7 +957,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Rabbit on right
       ctx.save();
       ctx.translate(870, 635);
       ctx.fillStyle = "#ffffff";
@@ -668,7 +975,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Flowers
       [[120, 750], [410, 745], [710, 750], [990, 740]].forEach(([x, y]) => {
         ctx.fillStyle = "#ff8fab";
         for (let i = 0; i < 5; i++) {
@@ -685,13 +991,11 @@
         ctx.stroke();
       });
     } else {
-      // Default: "village" (행복한 우리 학교 마을)
       ctx.fillStyle = "#e6f4ff";
       ctx.fillRect(0, 0, 1120, 840);
       ctx.strokeStyle = "#1d2433";
       ctx.lineWidth = 6;
 
-      // Rainbow arc
       const rainbowColors = ["#f26b5e", "#f7b267", "#ffe066", "#74c69d", "#6ea8fe"];
       rainbowColors.forEach((col, idx) => {
         ctx.strokeStyle = col;
@@ -709,14 +1013,12 @@
       ctx.arc(560, 560, 312, Math.PI, 0);
       ctx.stroke();
 
-      // Sun
       ctx.fillStyle = "#ffd452";
       ctx.beginPath();
       ctx.arc(950, 140, 62, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Ground
       ctx.fillStyle = "#95d578";
       ctx.beginPath();
       ctx.moveTo(0, 600);
@@ -727,7 +1029,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Path
       ctx.fillStyle = "#f2dfb9";
       ctx.beginPath();
       ctx.moveTo(510, 610);
@@ -738,12 +1039,10 @@
       ctx.fill();
       ctx.stroke();
 
-      // Center School Building
       ctx.fillStyle = "#fff5e4";
       ctx.fillRect(360, 390, 400, 230);
       ctx.strokeRect(360, 390, 400, 230);
 
-      // Roof
       ctx.fillStyle = "#e0624b";
       ctx.beginPath();
       ctx.moveTo(330, 390);
@@ -753,7 +1052,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Clock Tower
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(560, 345, 34, 0, Math.PI * 2);
@@ -766,7 +1064,6 @@
       ctx.lineTo(577, 345);
       ctx.stroke();
 
-      // School Door & Windows
       ctx.fillStyle = "#b07d56";
       ctx.fillRect(515, 515, 90, 105);
       ctx.strokeRect(515, 515, 90, 105);
@@ -777,7 +1074,6 @@
         ctx.strokeRect(x, y, 56, 62);
       });
 
-      // Left & Right Houses
       const drawHouse = (x, y, roofCol, wallCol) => {
         ctx.fillStyle = wallCol;
         ctx.fillRect(x, y, 165, 145);
@@ -800,7 +1096,6 @@
       drawHouse(95, 480, "#5c7aea", "#fff0c9");
       drawHouse(860, 480, "#f2994a", "#f9e8ef");
 
-      // Trees
       [[295, 590], [825, 590], [180, 725], [945, 725]].forEach(([x, y]) => {
         ctx.fillStyle = "#8d5b4c";
         ctx.fillRect(x - 14, y - 20, 28, 70);
@@ -818,8 +1113,9 @@
   }
 
   global.OutlineEngine = {
+    extractFromRgba,
     extractOutline,
     prepareSourceCanvas,
     createSampleCanvas,
   };
-})(window);
+})(typeof window !== "undefined" ? window : globalThis);

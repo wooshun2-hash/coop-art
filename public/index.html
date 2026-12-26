@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>협동화 도안 제작기 — ChubbyEdu</title>
-  <meta name="description" content="이미지를 올리면 테두리선만 깔끔하게 추출해 학급 협동화 도안으로 분할·인쇄할 수 있는 ChubbyEdu 교실 도구입니다. ChubbyEdu 계정으로 도안을 저장하고 다시 불러올 수 있어요.">
+  <meta name="description" content="이미지를 올리면 알아서 깔끔한 테두리선 도안으로 변환해 학급 협동화로 분할·인쇄할 수 있는 ChubbyEdu 교실 도구입니다. ChubbyEdu 계정으로 도안을 저장하고 다시 불러올 수 있어요.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -21,7 +21,7 @@
       <div class="title-input-wrap">
         <label for="design-title" class="sr-only">도안 제목</label>
         <input id="design-title" class="design-title-input" type="text" maxlength="80" placeholder="도안 제목 (예: 5학년 봄 협동화)" value="새 협동화 도안">
-        <span id="save-badge" class="save-badge">미저장</span>
+        <span id="save-badge" class="save-badge">이미지 없음</span>
       </div>
     </div>
 
@@ -48,20 +48,19 @@
 
           <span class="tool-sep" aria-hidden="true"></span>
 
-          <button id="tool-select" class="brush-btn active" type="button" title="조각 선택 모드">조각 선택</button>
+          <button id="tool-select" class="brush-btn active" type="button" title="조각 클릭해 개별 재인쇄">조각 선택</button>
           <button id="tool-eraser" class="brush-btn" type="button" title="불필요한 선을 하얗게 지우기" disabled>지우개</button>
           <button id="tool-pen" class="brush-btn" type="button" title="끊어진 테두리선 보강하기" disabled>펜 보정</button>
 
           <div id="brush-size-wrap" class="brush-size-wrap" hidden>
-            <label for="brush-size">굵기</label>
+            <label for="brush-size">크기</label>
             <input id="brush-size" type="range" min="3" max="48" value="14">
           </div>
         </div>
 
         <div class="toolbar-group">
-          <button id="btn-undo" class="btn btn-sm btn-ghost" type="button" disabled>실행 취소</button>
-          <button id="btn-clear-edits" class="btn btn-sm btn-ghost" type="button" disabled>보정 초기화</button>
-          <span class="tool-sep" aria-hidden="true"></span>
+          <button id="btn-undo" class="btn btn-sm btn-ghost" type="button" disabled>되돌리기</button>
+          <button id="btn-clear-edits" class="btn btn-sm btn-ghost" type="button" hidden>보정 지우기</button>
           <button id="btn-rotate" class="btn btn-sm" type="button" title="시계 방향 90도 회전" disabled>90° 회전</button>
           <button id="btn-flip" class="btn btn-sm" type="button" title="좌우 반전" disabled>좌우 반전</button>
         </div>
@@ -76,16 +75,16 @@
               <path d="M12 3v18"/>
             </svg>
           </div>
-          <h2>사진·그림을 협동화 테두리 도안으로</h2>
-          <p>이미지 파일을 드래그하거나 선택하면 색칠 가능한 테두리선만 깔끔하게 따서 학급 인원수에 맞춰 A4 조각으로 나눠줍니다.</p>
+          <h2>이미지 올리면 협동화 도안 자동 완성</h2>
+          <p>사진이나 그림을 넣으면 복잡한 조절 없이 깔끔한 테두리선만 자동으로 따서 학급 인원수에 맞춰 A4 조각으로 나눠드립니다.</p>
           <div class="upload-cta-row">
             <button id="btn-upload-hero" class="btn btn-pri btn-lg" type="button">이미지 파일 선택</button>
             <button id="btn-open-archive-hero" class="btn btn-lg" type="button">내 도안 보관함</button>
           </div>
-          <p class="upload-hint">PNG · JPG · WebP 지원 · 클립보드 붙여넣기(Ctrl+V) 가능</p>
+          <p class="upload-hint">PNG · JPG · WebP 지원 · 드래그 또는 Ctrl+V 붙여넣기</p>
 
           <div class="sample-strip">
-            <p class="sample-strip-title">이미지가 없다면 샘플 일러스트로 바로 체험해 보세요</p>
+            <p class="sample-strip-title">이미지가 없다면 샘플로 바로 확인해 보세요</p>
             <div class="sample-grid">
               <button class="sample-btn" type="button" data-sample="village" data-title="행복한 우리 학교 마을">
                 <canvas id="sample-thumb-village" width="224" height="168"></canvas>
@@ -118,236 +117,198 @@
         <div class="stage-metrics">
           <span class="metric-chip">분할 <strong id="metric-grid">4×5 (20조각)</strong></span>
           <span class="metric-chip">완성 크기 <strong id="metric-size">약 95.0cm × 110.8cm</strong></span>
-          <span class="metric-chip" id="metric-res-wrap" hidden>해상도 <strong id="metric-res">-</strong></span>
+          <span class="metric-chip" id="metric-detect-wrap" hidden><strong id="metric-detect">자동 최적화</strong></span>
         </div>
 
         <div id="selected-tile-bar" class="selected-tile-bar" hidden>
           <span id="selected-tile-label">선택 조각: A1</span>
           <button id="btn-print-tile" class="btn btn-sm" type="button">이 조각만 인쇄</button>
-          <button id="btn-dl-tile" class="btn btn-sm" type="button">PNG 저장</button>
+          <button id="btn-dl-tile" class="btn btn-sm" type="button">PNG</button>
           <button id="btn-clear-tile" class="btn btn-sm btn-ghost" type="button">해제</button>
         </div>
       </div>
     </section>
 
-    <!-- Right Structured Control Panel -->
+    <!-- Right Streamlined 2-Tab Control Panel -->
     <aside class="panel-col" aria-label="도안 설정 및 보관함">
-      <div class="panel-tabs" role="tablist">
-        <button class="panel-tab active" id="tab-btn-outline" type="button" data-tab="outline" role="tab" aria-selected="true">테두리선</button>
-        <button class="panel-tab" id="tab-btn-mural" type="button" data-tab="mural" role="tab" aria-selected="false">협동화 분할</button>
+      <div class="panel-tabs panel-tabs-2" role="tablist">
+        <button class="panel-tab active" id="tab-btn-studio" type="button" data-tab="studio" role="tab" aria-selected="true">도안 · 분할</button>
         <button class="panel-tab" id="tab-btn-archive" type="button" data-tab="archive" role="tab" aria-selected="false">
-          보관함 <span id="archive-count" class="tab-count">0</span>
+          내 도안 보관함 <span id="archive-count" class="tab-count">0</span>
         </button>
       </div>
 
       <div class="panel-body">
-        <!-- Tab 1: Outline Extraction -->
-        <div class="tab-pane active" id="tab-outline" role="tabpanel">
+        <!-- Tab 1: One-Click Outline Style + Class Split + Print -->
+        <div class="tab-pane active" id="tab-studio" role="tabpanel">
+          <!-- Step 1: Outline Style -->
           <div class="ctrl-section">
             <div class="ctrl-head">
-              <h2 class="ctrl-title">추출 방식</h2>
-              <button id="btn-reset-outline" class="btn btn-sm btn-ghost" type="button">기본값</button>
+              <h2 class="ctrl-title">1. 테두리선 스타일</h2>
+              <span class="ctrl-sub" id="detect-hint">자동 최적화 적용</span>
             </div>
-            <div class="mode-grid" id="mode-grid">
-              <button class="mode-card active" type="button" data-mode="coloring">
-                <strong>컬러링 도안</strong>
-                <span>색칠공부처럼 깔끔한 외곽선 (추천)</span>
+
+            <div class="preset-style-grid" id="preset-style-grid">
+              <button class="style-card active" type="button" data-preset="auto">
+                <strong>자동 추천</strong>
+                <span>알아서 깔끔하게</span>
               </button>
-              <button class="mode-card" type="button" data-mode="sobel">
-                <strong>정밀 윤곽선</strong>
-                <span>사진·풍경·인물 경계선 추출</span>
+              <button class="style-card" type="button" data-preset="simple">
+                <strong>단순하게</strong>
+                <span>큰 선 · 저학년</span>
               </button>
-              <button class="mode-card" type="button" data-mode="manga">
-                <strong>일러스트 선따기</strong>
-                <span>만화·캐릭터·그림 도안 최적화</span>
-              </button>
-              <button class="mode-card" type="button" data-mode="poster">
-                <strong>포스터·실루엣</strong>
-                <span>강한 명암 대비와 굵은 윤곽</span>
+              <button class="style-card" type="button" data-preset="detail">
+                <strong>섬세하게</strong>
+                <span>세부 선 · 고학년</span>
               </button>
             </div>
+
+            <div class="inline-row">
+              <span class="inline-label">선 굵기</span>
+              <div class="segmented segmented-fill" id="thickness-group" role="radiogroup" aria-label="선 굵기">
+                <button class="active" type="button" data-thickness="0">얇게</button>
+                <button type="button" data-thickness="1">보통</button>
+                <button type="button" data-thickness="2">굵게</button>
+              </div>
+            </div>
+
+            <details class="adv-accordion" id="adv-outline">
+              <summary>세부 조정 (필요할 때만)</summary>
+              <div class="adv-body">
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="opt-fine-detail">선량 미세 조정</label>
+                    <span class="slider-val" id="val-fine-detail">기본</span>
+                  </div>
+                  <input id="opt-fine-detail" type="range" min="-35" max="35" value="0">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="opt-clean-level">작은 잡티 더 지우기</label>
+                    <span class="slider-val" id="val-clean-level">기본</span>
+                  </div>
+                  <input id="opt-clean-level" type="range" min="0" max="3" value="0">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="opt-color-hint">색칠 참고용 원본 비추기</label>
+                    <span class="slider-val" id="val-color-hint">0%</span>
+                  </div>
+                  <input id="opt-color-hint" type="range" min="0" max="25" value="0">
+                </div>
+
+                <label class="check-row" for="opt-invert">
+                  <span>흑백 반전 (검은 배경 · 흰 선)</span>
+                  <input id="opt-invert" type="checkbox">
+                </label>
+
+                <button id="btn-reset-outline" class="btn btn-sm btn-block" type="button">자동 기본값으로 되돌리기</button>
+              </div>
+            </details>
           </div>
 
+          <!-- Step 2: Class Split -->
           <div class="ctrl-section">
-            <h2 class="ctrl-title">선 세부 조절</h2>
-
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-sensitivity">선 감도 (추출량)</label>
-                <span class="slider-val" id="val-sensitivity">58</span>
-              </div>
-              <input id="opt-sensitivity" type="range" min="5" max="98" value="58">
+            <div class="ctrl-head">
+              <h2 class="ctrl-title">2. 학급 인원수 (조각 분할)</h2>
+              <span class="ctrl-sub" id="stat-summary">20조각 · 95×111cm</span>
             </div>
 
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-smooth">부드러움 (잔선 정리)</label>
-                <span class="slider-val" id="val-smooth">3</span>
-              </div>
-              <input id="opt-smooth" type="range" min="1" max="10" value="3">
-            </div>
-
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-thickness">선 굵기</label>
-                <span class="slider-val" id="val-thickness">1</span>
-              </div>
-              <input id="opt-thickness" type="range" min="0" max="4" value="1">
-            </div>
-
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-despeckle">잡티 제거</label>
-                <span class="slider-val" id="val-despeckle">1</span>
-              </div>
-              <input id="opt-despeckle" type="range" min="0" max="3" value="1">
-            </div>
-
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-contrast">원본 대비 보정</label>
-                <span class="slider-val" id="val-contrast">10</span>
-              </div>
-              <input id="opt-contrast" type="range" min="-50" max="70" value="10">
-            </div>
-
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-darkness">선 진하기</label>
-                <span class="slider-val" id="val-darkness">90%</span>
-              </div>
-              <input id="opt-darkness" type="range" min="40" max="100" value="90">
-            </div>
-
-            <label class="check-row" for="opt-invert">
-              <span>흑백 반전 (검은 배경 · 흰 선)</span>
-              <input id="opt-invert" type="checkbox">
-            </label>
-          </div>
-
-          <div class="ctrl-section">
-            <h2 class="ctrl-title">색칠 참고용 원본 힌트</h2>
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-color-hint">희미한 원본 색상 비추기</label>
-                <span class="slider-val" id="val-color-hint">0%</span>
-              </div>
-              <input id="opt-color-hint" type="range" min="0" max="30" value="0">
-            </div>
-            <p class="ctrl-sub">저학년 학생이 색칠 위치를 쉽게 파악하도록 5~15% 정도로 옅게 깔아 인쇄할 수 있습니다.</p>
-          </div>
-        </div>
-
-        <!-- Tab 2: Mural Splitting & Printing -->
-        <div class="tab-pane" id="tab-mural" role="tabpanel">
-          <div class="ctrl-section">
-            <h2 class="ctrl-title">학급 인원수 빠른 설정</h2>
             <div class="preset-chips" id="preset-chips">
-              <button class="preset-chip" type="button" data-rows="2" data-cols="2">4명 (2×2)</button>
-              <button class="preset-chip" type="button" data-rows="3" data-cols="3">9명 (3×3)</button>
-              <button class="preset-chip" type="button" data-rows="4" data-cols="4">16명 (4×4)</button>
-              <button class="preset-chip active" type="button" data-rows="4" data-cols="5">20명 (4×5)</button>
-              <button class="preset-chip" type="button" data-rows="4" data-cols="6">24명 (4×6)</button>
-              <button class="preset-chip" type="button" data-rows="5" data-cols="5">25명 (5×5)</button>
-              <button class="preset-chip" type="button" data-rows="4" data-cols="7">28명 (4×7)</button>
-              <button class="preset-chip" type="button" data-rows="5" data-cols="6">30명 (5×6)</button>
-              <button class="preset-chip" type="button" data-rows="6" data-cols="6">36명 (6×6)</button>
+              <button class="preset-chip" type="button" data-rows="2" data-cols="2">4명</button>
+              <button class="preset-chip" type="button" data-rows="3" data-cols="3">9명</button>
+              <button class="preset-chip" type="button" data-rows="4" data-cols="4">16명</button>
+              <button class="preset-chip active" type="button" data-rows="4" data-cols="5">20명</button>
+              <button class="preset-chip" type="button" data-rows="4" data-cols="6">24명</button>
+              <button class="preset-chip" type="button" data-rows="5" data-cols="5">25명</button>
+              <button class="preset-chip" type="button" data-rows="4" data-cols="7">28명</button>
+              <button class="preset-chip" type="button" data-rows="5" data-cols="6">30명</button>
+              <button class="preset-chip" type="button" data-rows="6" data-cols="6">36명</button>
             </div>
 
-            <div class="grid-inputs">
-              <div class="num-field">
-                <label for="opt-rows">세로 (행)</label>
-                <input id="opt-rows" type="number" min="1" max="12" value="4">
+            <div class="compact-split-row">
+              <div class="compact-rc">
+                <label class="sr-only" for="opt-rows">세로 행</label>
+                <input id="opt-rows" type="number" min="1" max="12" value="4" aria-label="세로 행 수">
+                <span>행 ×</span>
+                <label class="sr-only" for="opt-cols">가로 열</label>
+                <input id="opt-cols" type="number" min="1" max="12" value="5" aria-label="가로 열 수">
+                <span>열</span>
               </div>
-              <span class="grid-times" aria-hidden="true">×</span>
-              <div class="num-field">
-                <label for="opt-cols">가로 (열)</label>
-                <input id="opt-cols" type="number" min="1" max="12" value="5">
+
+              <div class="segmented" id="orient-group" role="radiogroup" aria-label="A4 용지 방향">
+                <button class="active" type="button" data-orient="portrait">A4 세로</button>
+                <button type="button" data-orient="landscape">A4 가로</button>
               </div>
             </div>
 
-            <div class="mural-summary-box">
-              <div class="mural-stat">
-                <span>총 조각 수</span>
-                <strong id="stat-pieces">20조각</strong>
+            <details class="adv-accordion" id="adv-print">
+              <summary>인쇄 상세 옵션 (번호 · 여백 · 이름칸)</summary>
+              <div class="adv-body">
+                <div class="num-field">
+                  <label for="opt-fit">이미지 채우기</label>
+                  <select id="opt-fit" class="select-field">
+                    <option value="contain" selected>전체 그림 다 들어가게</option>
+                    <option value="cover">빈 조각 없이 꽉 채우기</option>
+                  </select>
+                </div>
+
+                <div class="num-field">
+                  <label for="opt-label-style">조각 번호 표기</label>
+                  <select id="opt-label-style" class="select-field">
+                    <option value="coord" selected>좌표형 (A1, A2, B1...)</option>
+                    <option value="number">순번형 (1번, 2번, 3번...)</option>
+                    <option value="none">표기 없음</option>
+                  </select>
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="opt-margin">인쇄 여백</label>
+                    <span class="slider-val" id="val-margin">10mm</span>
+                  </div>
+                  <input id="opt-margin" type="range" min="5" max="18" value="10">
+                </div>
+
+                <label class="check-row" for="opt-cutmarks">
+                  <span>자르기 점선 · 이어 붙이기 안내</span>
+                  <input id="opt-cutmarks" type="checkbox" checked>
+                </label>
+                <label class="check-row" for="opt-namefield">
+                  <span>조각 상단에 학생 이름 칸 표시</span>
+                  <input id="opt-namefield" type="checkbox" checked>
+                </label>
+                <label class="check-row" for="opt-include-guide">
+                  <span>1페이지에 교사용 전체 배치도 포함</span>
+                  <input id="opt-include-guide" type="checkbox" checked>
+                </label>
               </div>
-              <div class="mural-stat">
-                <span>예상 완성 크기</span>
-                <strong id="stat-cm">95.0 × 110.8 cm</strong>
-              </div>
-            </div>
+            </details>
           </div>
 
+          <!-- Step 3: Print & Download -->
           <div class="ctrl-section">
-            <h2 class="ctrl-title">용지 및 배치 옵션</h2>
-
-            <div class="num-field">
-              <label for="opt-orientation">A4 용지 방향</label>
-              <select id="opt-orientation" class="select-field">
-                <option value="portrait" selected>A4 세로 (210 × 297 mm)</option>
-                <option value="landscape">A4 가로 (297 × 210 mm)</option>
-              </select>
-            </div>
-
-            <div class="num-field">
-              <label for="opt-fit">이미지 채우기</label>
-              <select id="opt-fit" class="select-field">
-                <option value="contain" selected>전체 그림 다 들어가게 (여백 허용)</option>
-                <option value="cover">빈 조각 없이 꽉 채우기 (가장자리 크롭)</option>
-              </select>
-            </div>
-
-            <div class="num-field">
-              <label for="opt-label-style">조각 번호 표기</label>
-              <select id="opt-label-style" class="select-field">
-                <option value="coord" selected>좌표형 (A1, A2, B1...)</option>
-                <option value="number">순번형 (1번, 2번, 3번...)</option>
-                <option value="none">표기 없음</option>
-              </select>
-            </div>
-
-            <div class="slider-row">
-              <div class="slider-meta">
-                <label for="opt-margin">인쇄 여백 (mm)</label>
-                <span class="slider-val" id="val-margin">10mm</span>
-              </div>
-              <input id="opt-margin" type="range" min="5" max="18" value="10">
-            </div>
-
-            <label class="check-row" for="opt-cutmarks">
-              <span>자르기 점선 · 이어 붙이기 안내 표시</span>
-              <input id="opt-cutmarks" type="checkbox" checked>
-            </label>
-            <label class="check-row" for="opt-namefield">
-              <span>조각 상단에 학생 이름 칸 표시</span>
-              <input id="opt-namefield" type="checkbox" checked>
-            </label>
-            <label class="check-row" for="opt-include-guide">
-              <span>인쇄 1페이지에 교사용 전체 배치도 포함</span>
-              <input id="opt-include-guide" type="checkbox" checked>
-            </label>
-          </div>
-
-          <div class="ctrl-section">
-            <h2 class="ctrl-title">인쇄 및 다운로드</h2>
+            <h2 class="ctrl-title">3. 인쇄 및 저장</h2>
             <div class="action-stack">
               <button id="btn-print-all" class="btn btn-accent btn-lg btn-block" type="button" disabled>
                 전체 조각 인쇄 / PDF 저장
               </button>
               <div class="action-row-2">
                 <button id="btn-download-zip" class="btn btn-block" type="button" disabled>전체 조각 ZIP</button>
-                <button id="btn-download-outline" class="btn btn-block" type="button" disabled>전체 도안 PNG</button>
+                <button id="btn-download-outline" class="btn btn-block" type="button" disabled>도안 PNG</button>
               </div>
             </div>
-            <p class="ctrl-sub">분할 도안 화면에서 특정 조각을 클릭하면 해당 조각만 따로 재인쇄하거나 PNG로 받을 수 있어요.</p>
+            <p class="ctrl-sub">분할 도안에서 조각을 클릭하면 해당 조각만 따로 재인쇄할 수 있어요.</p>
           </div>
         </div>
 
-        <!-- Tab 3: ChubbyEdu Saved Designs Archive -->
+        <!-- Tab 2: ChubbyEdu Saved Designs Archive -->
         <div class="tab-pane" id="tab-archive" role="tabpanel">
           <div id="archive-guest-view" class="archive-login-box">
             <h3>ChubbyEdu 로그인으로 도안 저장</h3>
-            <p>ChubbyEdu 통합 계정으로 로그인하면 작업한 테두리선 도안과 학급 분할 설정을 클라우드에 저장하고, 어느 컴퓨터에서나 다시 불러와 인쇄할 수 있습니다.</p>
+            <p>ChubbyEdu 통합 계정으로 로그인하면 작업한 협동화 도안과 분할 설정을 저장하고, 언제든 다시 불러와 인쇄할 수 있습니다.</p>
             <a id="archive-login-email" class="btn btn-pri btn-lg btn-block" href="https://auth.chubbyedu.com/login">이메일로 로그인</a>
             <a id="archive-login-google" class="oauth-btn" href="https://auth.chubbyedu.com/login/google?direct=1">
               <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
@@ -364,7 +325,7 @@
           <div id="archive-user-view" hidden>
             <div class="ctrl-section">
               <div class="ctrl-head">
-                <h2 class="ctrl-title">현재 작업 도안 저장</h2>
+                <h2 class="ctrl-title">현재 도안 저장</h2>
                 <span class="ctrl-sub" id="archive-quota">0 / 60</span>
               </div>
               <div class="action-row-2">
@@ -386,7 +347,7 @@
     </aside>
   </main>
 
-  <!-- Login Prompt Modal (when guest clicks Save) -->
+  <!-- Login Prompt Modal -->
   <div id="login-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
     <div class="modal-card">
       <div class="modal-head">

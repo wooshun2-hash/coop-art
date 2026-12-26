@@ -4,15 +4,13 @@
   const $ = (id) => document.getElementById(id);
 
   const DEFAULT_SETTINGS = {
-    mode: "coloring",
-    sensitivity: 58,
-    smooth: 3,
-    thickness: 1,
-    despeckle: 1,
-    contrast: 10,
-    lineDarkness: 90,
+    preset: "auto", // "auto" | "simple" | "detail"
+    thickness: 0,   // 0 (얇게·기본) | 1 (보통) | 2 (굵게)
+    fineDetail: 0,  // -35..35 (0 = 자동)
+    cleanLevel: 0,  // 0..3 (0 = 자동)
+    colorHint: 0,   // 0..25%
     invert: false,
-    colorHint: 0,
+    lineDarkness: 95,
     rotation: 0,
     flipH: false,
     rows: 4,
@@ -27,7 +25,6 @@
   };
 
   const state = {
-    // Auth
     user: null,
     links: {
       login: "https://auth.chubbyedu.com/login",
@@ -41,24 +38,23 @@
     activeDesignId: null,
     dirty: false,
 
-    // Image & canvases
-    rawImage: null, // HTMLImageElement or HTMLCanvasElement
-    sourceCanvas: null, // Rotated/flipped normalized source canvas
-    baseOutlineCanvas: null, // Freshly extracted outline
-    workOutlineCanvas: null, // Outline with manual brush touch-ups applied
+    rawImage: null,
+    sourceCanvas: null,
+    baseOutlineCanvas: null,
+    workOutlineCanvas: null,
+    lastAnalysis: null,
     hasManualEdits: false,
     undoStack: [],
 
-    // View & interaction
     viewMode: "grid", // "grid" | "outline" | "compare"
     toolMode: "select", // "select" | "eraser" | "pen"
     brushSize: 14,
     compareSplit: 50,
-    selectedTile: null, // { r, c } | null
+    selectedTile: null,
     isDrawing: false,
+    isComparingDrag: false,
     lastPt: null,
 
-    // Settings
     settings: { ...DEFAULT_SETTINGS },
   };
 
@@ -82,7 +78,7 @@
       el.style.opacity = "0";
       el.style.transition = "opacity 0.2s ease";
       setTimeout(() => el.remove(), 220);
-    }, 2600);
+    }, 2400);
   }
 
   async function apiFetch(path, options) {
@@ -223,33 +219,41 @@
     $("btn-rotate").disabled = !hasImg;
     $("btn-flip").disabled = !hasImg;
     $("btn-undo").disabled = !hasImg || state.undoStack.length === 0;
-    $("btn-clear-edits").disabled = !hasImg || !state.hasManualEdits;
+    $("btn-clear-edits").hidden = !hasImg || !state.hasManualEdits;
+  }
+
+  function formatFineDetail(v) {
+    if (v === 0) return "기본";
+    return v > 0 ? `+${v} (더 진하게)` : `${v} (더 단순하게)`;
+  }
+
+  function formatCleanLevel(v) {
+    return ["기본", "약간 강하게", "강하게", "최대"][v] || "기본";
   }
 
   function syncSettingsToInputs() {
     const s = state.settings;
-    document.querySelectorAll("#mode-grid .mode-card").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.mode === s.mode);
+    document.querySelectorAll("#preset-style-grid .style-card").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.preset === s.preset);
     });
-    $("opt-sensitivity").value = s.sensitivity;
-    $("val-sensitivity").textContent = s.sensitivity;
-    $("opt-smooth").value = s.smooth;
-    $("val-smooth").textContent = s.smooth;
-    $("opt-thickness").value = s.thickness;
-    $("val-thickness").textContent = s.thickness;
-    $("opt-despeckle").value = s.despeckle;
-    $("val-despeckle").textContent = s.despeckle;
-    $("opt-contrast").value = s.contrast;
-    $("val-contrast").textContent = s.contrast;
-    $("opt-darkness").value = s.lineDarkness;
-    $("val-darkness").textContent = `${s.lineDarkness}%`;
-    $("opt-invert").checked = Boolean(s.invert);
+    document.querySelectorAll("#thickness-group button").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.thickness) === Number(s.thickness));
+    });
+
+    $("opt-fine-detail").value = s.fineDetail;
+    $("val-fine-detail").textContent = formatFineDetail(Number(s.fineDetail));
+    $("opt-clean-level").value = s.cleanLevel;
+    $("val-clean-level").textContent = formatCleanLevel(Number(s.cleanLevel));
     $("opt-color-hint").value = s.colorHint;
     $("val-color-hint").textContent = `${s.colorHint}%`;
+    $("opt-invert").checked = Boolean(s.invert);
 
     $("opt-rows").value = s.rows;
     $("opt-cols").value = s.cols;
-    $("opt-orientation").value = s.orientation;
+    document.querySelectorAll("#orient-group button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.orient === s.orientation);
+    });
+
     $("opt-fit").value = s.fitMode;
     $("opt-label-style").value = s.labelStyle;
     $("opt-margin").value = s.marginMm;
@@ -270,14 +274,15 @@
     const m = MuralPrinter.computeMuralMetrics(state.settings);
     $("metric-grid").textContent = `${m.rows}×${m.cols} (${m.totalPieces}조각)`;
     $("metric-size").textContent = `약 ${m.totalWidthCm}cm × ${m.totalHeightCm}cm`;
-    $("stat-pieces").textContent = `${m.totalPieces}조각`;
-    $("stat-cm").textContent = `${m.totalWidthCm} × ${m.totalHeightCm} cm`;
+    $("stat-summary").textContent = `${m.totalPieces}조각 · 약 ${Math.round(Number(m.totalWidthCm))}×${Math.round(Number(m.totalHeightCm))}cm`;
 
-    if (state.sourceCanvas) {
-      $("metric-res-wrap").hidden = false;
-      $("metric-res").textContent = `${state.sourceCanvas.width} × ${state.sourceCanvas.height}px`;
+    if (state.lastAnalysis) {
+      $("metric-detect-wrap").hidden = false;
+      $("metric-detect").textContent = state.lastAnalysis.label;
+      $("detect-hint").textContent = state.lastAnalysis.label;
     } else {
-      $("metric-res-wrap").hidden = true;
+      $("metric-detect-wrap").hidden = true;
+      $("detect-hint").textContent = "자동 최적화 적용";
     }
 
     if (state.selectedTile) {
@@ -310,13 +315,14 @@
       state.rawImage,
       state.settings.rotation,
       state.settings.flipH,
-      1350
+      1250
     );
 
     if (!state.baseOutlineCanvas) {
       state.baseOutlineCanvas = document.createElement("canvas");
     }
-    OutlineEngine.extractOutline(state.sourceCanvas, state.baseOutlineCanvas, state.settings);
+    const result = OutlineEngine.extractOutline(state.sourceCanvas, state.baseOutlineCanvas, state.settings);
+    state.lastAnalysis = result.analysis || null;
 
     if (!keepManualOutline) {
       state.workOutlineCanvas = document.createElement("canvas");
@@ -340,7 +346,7 @@
     extractTimer = setTimeout(() => {
       rebuildSourceAndOutline(false);
       markDirty();
-    }, 35);
+    }, 30);
   }
 
   function renderDisplayCanvas() {
@@ -383,7 +389,6 @@
       );
       ctx.drawImage(previewMural, 0, 0, cssW, cssH);
 
-      // Grid overlay
       const cellW = cssW / m.cols;
       const cellH = cssH / m.rows;
 
@@ -420,7 +425,6 @@
         );
       }
 
-      // Piece labels
       const fontSize = Math.max(10, Math.min(16, Math.round(Math.min(cellW, cellH) * 0.24)));
       ctx.font = `800 ${fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
       ctx.textAlign = "left";
@@ -433,24 +437,18 @@
           const y = r * cellH + 5;
           const tw = ctx.measureText(lbl).width + 8;
           const th = fontSize + 5;
-          ctx.fillStyle =
-            state.selectedTile && state.selectedTile.r === r && state.selectedTile.c === c
-              ? "#d85738"
-              : "rgba(255, 255, 255, 0.88)";
+          const isSel = state.selectedTile && state.selectedTile.r === r && state.selectedTile.c === c;
+          ctx.fillStyle = isSel ? "#d85738" : "rgba(255, 255, 255, 0.88)";
           ctx.beginPath();
           ctx.roundRect(x, y, tw, th, 4);
           ctx.fill();
-          ctx.fillStyle =
-            state.selectedTile && state.selectedTile.r === r && state.selectedTile.c === c
-              ? "#ffffff"
-              : "#b53f23";
+          ctx.fillStyle = isSel ? "#ffffff" : "#b53f23";
           ctx.fillText(lbl, x + 4, y + 3);
         }
       }
 
       ctx.restore();
     } else {
-      // "outline" or "compare" mode — shows exact workOutlineCanvas aspect
       const iw = state.workOutlineCanvas.width;
       const ih = state.workOutlineCanvas.height;
       const aspect = iw / ih;
@@ -484,7 +482,6 @@
         ctx.drawImage(state.sourceCanvas, 0, 0, cssW, cssH);
         ctx.restore();
 
-        // Divider bar
         ctx.strokeStyle = "#2f3b8c";
         ctx.lineWidth = 2.5;
         ctx.beginPath();
@@ -492,12 +489,22 @@
         ctx.lineTo(splitX, cssH);
         ctx.stroke();
 
+        // Crisp draggable center handle with subtle white halo
+        ctx.save();
+        ctx.shadowColor = "rgba(25, 29, 38, 0.28)";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(splitX, cssH / 2, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
         ctx.fillStyle = "#2f3b8c";
         ctx.beginPath();
-        ctx.arc(splitX, cssH / 2, 13, 0, Math.PI * 2);
+        ctx.arc(splitX, cssH / 2, 15, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = "#ffffff";
-        ctx.font = "700 11px sans-serif";
+        ctx.font = "700 13px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("↔", splitX, cssH / 2);
@@ -524,11 +531,12 @@
     $("compare-slider-bar").hidden = state.viewMode !== "compare" || !state.workOutlineCanvas;
     stage.classList.toggle("mode-brush", state.toolMode === "eraser" || state.toolMode === "pen");
     stage.classList.toggle("mode-grid", state.toolMode === "select" && state.viewMode === "grid");
+    stage.classList.toggle("mode-compare", state.viewMode === "compare");
   }
 
   function setViewMode(mode) {
     state.viewMode = mode;
-    document.querySelectorAll(".segmented button").forEach((b) => {
+    document.querySelectorAll(".stage-toolbar .segmented button").forEach((b) => {
       b.classList.toggle("active", b.dataset.view === mode);
     });
     if (mode !== "outline" && (state.toolMode === "eraser" || state.toolMode === "pen")) {
@@ -546,14 +554,13 @@
 
     if ((tool === "eraser" || tool === "pen") && state.viewMode !== "outline") {
       state.viewMode = "outline";
-      document.querySelectorAll(".segmented button").forEach((b) => {
+      document.querySelectorAll(".stage-toolbar .segmented button").forEach((b) => {
         b.classList.toggle("active", b.dataset.view === "outline");
       });
     }
     renderDisplayCanvas();
   }
 
-  // Brush touch-up on workOutlineCanvas
   function pushUndo() {
     if (!state.workOutlineCanvas) return;
     const snap = document.createElement("canvas");
@@ -568,9 +575,10 @@
   function getCanvasCoords(ev) {
     const display = $("display-canvas");
     const rect = display.getBoundingClientRect();
-    const nx = (ev.clientX - rect.left) / rect.width;
-    const ny = (ev.clientY - rect.top) / rect.height;
-    return { nx, ny };
+    return {
+      nx: (ev.clientX - rect.left) / rect.width,
+      ny: (ev.clientY - rect.top) / rect.height,
+    };
   }
 
   function paintStroke(ptA, ptB) {
@@ -595,11 +603,25 @@
     renderDisplayCanvas();
   }
 
+  function updateCompareFromPointer(ev) {
+    const pt = getCanvasCoords(ev);
+    const pct = Math.max(0, Math.min(100, Math.round(pt.nx * 100)));
+    state.compareSplit = pct;
+    $("compare-split").value = String(pct);
+    renderDisplayCanvas();
+  }
+
   function bindCanvasEvents() {
     const display = $("display-canvas");
 
     display.addEventListener("pointerdown", (ev) => {
       if (!state.workOutlineCanvas) return;
+      if (state.viewMode === "compare") {
+        display.setPointerCapture(ev.pointerId);
+        state.isComparingDrag = true;
+        updateCompareFromPointer(ev);
+        return;
+      }
       const pt = getCanvasCoords(ev);
       if (state.toolMode === "eraser" || state.toolMode === "pen") {
         display.setPointerCapture(ev.pointerId);
@@ -624,6 +646,10 @@
     });
 
     display.addEventListener("pointermove", (ev) => {
+      if (state.isComparingDrag) {
+        updateCompareFromPointer(ev);
+        return;
+      }
       if (!state.isDrawing || !state.lastPt) return;
       const pt = getCanvasCoords(ev);
       paintStroke(state.lastPt, pt);
@@ -632,26 +658,36 @@
 
     const endDraw = () => {
       state.isDrawing = false;
+      state.isComparingDrag = false;
       state.lastPt = null;
     };
     display.addEventListener("pointerup", endDraw);
     display.addEventListener("pointercancel", endDraw);
   }
 
-  // Image loading from file, drop, paste, or sample
+  // Pick optimal A4 orientation automatically to best match uploaded image aspect ratio
+  function autoPickOrientation(iw, ih) {
+    const imgAspect = iw / Math.max(1, ih);
+    const pAspect = MuralPrinter.computeMuralMetrics({ ...state.settings, orientation: "portrait" }).aspect;
+    const lAspect = MuralPrinter.computeMuralMetrics({ ...state.settings, orientation: "landscape" }).aspect;
+    const pDiff = Math.abs(Math.log(imgAspect / pAspect));
+    const lDiff = Math.abs(Math.log(imgAspect / lAspect));
+    return lDiff < pDiff ? "landscape" : "portrait";
+  }
+
   function loadImageFromElement(imgEl, suggestedTitle) {
     state.rawImage = imgEl;
     state.activeDesignId = null;
     state.settings.rotation = 0;
     state.settings.flipH = false;
+    state.settings.preset = "auto";
+    state.settings.fineDetail = 0;
+    state.settings.cleanLevel = 0;
     state.selectedTile = null;
 
-    // Auto-match A4 orientation to image aspect ratio for first upload
     const iw = imgEl.naturalWidth || imgEl.width;
     const ih = imgEl.naturalHeight || imgEl.height;
-    if (iw > ih * 1.15 && state.settings.rows >= state.settings.cols) {
-      state.settings.orientation = "landscape";
-    }
+    state.settings.orientation = autoPickOrientation(iw, ih);
 
     if (suggestedTitle) {
       $("design-title").value = suggestedTitle.replace(/\.[^.]+$/, "").slice(0, 60);
@@ -660,7 +696,10 @@
     syncSettingsToInputs();
     rebuildSourceAndOutline(false);
     markDirty();
-    showToast("테두리선 도안을 추출했습니다.", "ok");
+    showToast(
+      state.lastAnalysis ? `${state.lastAnalysis.label} · 도안을 깔끔하게 추출했어요.` : "테두리선 도안을 추출했습니다.",
+      "ok"
+    );
   }
 
   function handleFile(file) {
@@ -683,7 +722,6 @@
     loadImageFromElement(canvas, title);
   }
 
-  // Compress canvases safely to fit D1 limits cleanly
   function canvasToFittedDataUrl(srcCanvas, maxEdge, mime, quality) {
     const scale = Math.min(1, maxEdge / Math.max(srcCanvas.width, srcCanvas.height));
     const c = document.createElement("canvas");
@@ -701,18 +739,14 @@
     if (sourceImage.length > 680_000) {
       sourceImage = canvasToFittedDataUrl(state.sourceCanvas, 840, "image/jpeg", 0.72);
     }
-
-    // PNG preserves sharp black-and-white outline strokes; fallback to high-q JPEG if very dense
     let outlineImage = canvasToFittedDataUrl(state.workOutlineCanvas, 1280, "image/png");
     if (outlineImage.length > 680_000) {
       outlineImage = canvasToFittedDataUrl(state.workOutlineCanvas, 1080, "image/jpeg", 0.9);
     }
-
     const thumbImage = canvasToFittedDataUrl(state.workOutlineCanvas, 320, "image/jpeg", 0.78);
     return { sourceImage, outlineImage, thumbImage };
   }
 
-  // Cloud Archive API (ChubbyEdu logged-in users)
   async function loadDesignsList() {
     if (!state.user) return;
     try {
@@ -830,16 +864,27 @@
       ]);
 
       state.rawImage = srcImg;
-      state.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}), rows: d.rows, cols: d.cols, rotation: 0, flipH: false };
+      state.settings = {
+        ...DEFAULT_SETTINGS,
+        ...(d.settings || {}),
+        rows: d.rows,
+        cols: d.cols,
+        rotation: 0,
+        flipH: false,
+      };
+      if (!["auto", "simple", "detail"].includes(state.settings.preset)) {
+        state.settings.preset = "auto";
+      }
       state.activeDesignId = d.id;
       state.dirty = false;
       state.selectedTile = null;
       $("design-title").value = d.title;
 
       syncSettingsToInputs();
-      state.sourceCanvas = OutlineEngine.prepareSourceCanvas(srcImg, 0, false, 1350);
+      state.sourceCanvas = OutlineEngine.prepareSourceCanvas(srcImg, 0, false, 1250);
       state.baseOutlineCanvas = document.createElement("canvas");
-      OutlineEngine.extractOutline(state.sourceCanvas, state.baseOutlineCanvas, state.settings);
+      const res = OutlineEngine.extractOutline(state.sourceCanvas, state.baseOutlineCanvas, state.settings);
+      state.lastAnalysis = res.analysis || null;
 
       state.workOutlineCanvas = document.createElement("canvas");
       state.workOutlineCanvas.width = outlineImg.naturalWidth;
@@ -855,6 +900,7 @@
       updateSaveBadge();
       renderDisplayCanvas();
       renderDesignsList();
+      switchTab("studio");
       showToast(`'${d.title}' 도안을 불러왔습니다.`, "ok");
     } catch (err) {
       showToast(err.message, "err");
@@ -901,12 +947,10 @@
   }
 
   function bindEvents() {
-    // Tabs
     document.querySelectorAll(".panel-tab").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    // File upload triggers
     const openPicker = () => $("file-input").click();
     $("btn-upload-top").addEventListener("click", openPicker);
     $("btn-upload-hero").addEventListener("click", openPicker);
@@ -918,7 +962,6 @@
       }
     });
 
-    // Drag & drop on canvas shell
     const shell = $("canvas-shell");
     ["dragenter", "dragover"].forEach((evt) => {
       shell.addEventListener(evt, (e) => {
@@ -937,7 +980,6 @@
       if (file) handleFile(file);
     });
 
-    // Clipboard Ctrl+V image paste
     window.addEventListener("paste", (e) => {
       const items = e.clipboardData?.items || [];
       for (const item of items) {
@@ -951,23 +993,19 @@
       }
     });
 
-    // Sample buttons
     document.querySelectorAll(".sample-btn").forEach((btn) => {
       btn.addEventListener("click", () => loadSample(btn.dataset.sample, btn.dataset.title));
     });
 
-    // View mode segmented
-    document.querySelectorAll(".segmented button").forEach((btn) => {
+    document.querySelectorAll(".stage-toolbar .segmented button").forEach((btn) => {
       btn.addEventListener("click", () => setViewMode(btn.dataset.view));
     });
 
-    // Compare slider
     $("compare-split").addEventListener("input", (e) => {
       state.compareSplit = Number(e.target.value);
       renderDisplayCanvas();
     });
 
-    // Tools
     $("tool-select").addEventListener("click", () => setToolMode("select"));
     $("tool-eraser").addEventListener("click", () => setToolMode("eraser"));
     $("tool-pen").addEventListener("click", () => setToolMode("pen"));
@@ -1009,37 +1047,48 @@
       markDirty();
     });
 
-    // Extraction mode cards
-    document.querySelectorAll("#mode-grid .mode-card").forEach((card) => {
+    // One-click style presets (auto / simple / detail)
+    document.querySelectorAll("#preset-style-grid .style-card").forEach((card) => {
       card.addEventListener("click", () => {
-        state.settings.mode = card.dataset.mode;
+        state.settings.preset = card.dataset.preset;
+        state.settings.fineDetail = 0;
+        state.settings.cleanLevel = 0;
         syncSettingsToInputs();
         scheduleReextract();
       });
     });
 
-    // Outline sliders
-    const bindSlider = (id, key, valId, suffix, reextract) => {
-      $(id).addEventListener("input", (e) => {
-        const v = Number(e.target.value);
-        state.settings[key] = v;
-        $(valId).textContent = suffix ? `${v}${suffix}` : String(v);
-        if (reextract) {
-          scheduleReextract();
-        } else {
-          renderDisplayCanvas();
-          markDirty();
-        }
+    // 3-step line thickness buttons
+    document.querySelectorAll("#thickness-group button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.thickness = Number(btn.dataset.thickness);
+        syncSettingsToInputs();
+        scheduleReextract();
       });
-    };
+    });
 
-    bindSlider("opt-sensitivity", "sensitivity", "val-sensitivity", "", true);
-    bindSlider("opt-smooth", "smooth", "val-smooth", "", true);
-    bindSlider("opt-thickness", "thickness", "val-thickness", "", true);
-    bindSlider("opt-despeckle", "despeckle", "val-despeckle", "", true);
-    bindSlider("opt-contrast", "contrast", "val-contrast", "", true);
-    bindSlider("opt-darkness", "lineDarkness", "val-darkness", "%", true);
-    bindSlider("opt-color-hint", "colorHint", "val-color-hint", "%", false);
+    // Collapsed optional advanced sliders
+    $("opt-fine-detail").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      state.settings.fineDetail = v;
+      $("val-fine-detail").textContent = formatFineDetail(v);
+      scheduleReextract();
+    });
+
+    $("opt-clean-level").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      state.settings.cleanLevel = v;
+      $("val-clean-level").textContent = formatCleanLevel(v);
+      scheduleReextract();
+    });
+
+    $("opt-color-hint").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      state.settings.colorHint = v;
+      $("val-color-hint").textContent = `${v}%`;
+      renderDisplayCanvas();
+      markDirty();
+    });
 
     $("opt-invert").addEventListener("change", (e) => {
       state.settings.invert = e.target.checked;
@@ -1048,21 +1097,19 @@
 
     $("btn-reset-outline").addEventListener("click", () => {
       Object.assign(state.settings, {
-        mode: DEFAULT_SETTINGS.mode,
-        sensitivity: DEFAULT_SETTINGS.sensitivity,
-        smooth: DEFAULT_SETTINGS.smooth,
-        thickness: DEFAULT_SETTINGS.thickness,
-        despeckle: DEFAULT_SETTINGS.despeckle,
-        contrast: DEFAULT_SETTINGS.contrast,
-        lineDarkness: DEFAULT_SETTINGS.lineDarkness,
-        invert: DEFAULT_SETTINGS.invert,
-        colorHint: DEFAULT_SETTINGS.colorHint,
+        preset: "auto",
+        thickness: 0,
+        fineDetail: 0,
+        cleanLevel: 0,
+        colorHint: 0,
+        invert: false,
       });
       syncSettingsToInputs();
       scheduleReextract();
+      showToast("자동 기본값으로 되돌렸습니다.");
     });
 
-    // Grid presets & inputs
+    // Grid presets & compact row/col inputs
     document.querySelectorAll("#preset-chips .preset-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         state.settings.rows = Number(chip.dataset.rows);
@@ -1083,11 +1130,13 @@
     $("opt-rows").addEventListener("change", onGridInput);
     $("opt-cols").addEventListener("change", onGridInput);
 
-    $("opt-orientation").addEventListener("change", (e) => {
-      state.settings.orientation = e.target.value;
-      updateMetricsUI();
-      renderDisplayCanvas();
-      markDirty();
+    document.querySelectorAll("#orient-group button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.orientation = btn.dataset.orient;
+        syncSettingsToInputs();
+        renderDisplayCanvas();
+        markDirty();
+      });
     });
 
     $("opt-fit").addEventListener("change", (e) => {
@@ -1126,7 +1175,7 @@
 
     $("design-title").addEventListener("input", markDirty);
 
-    // Print & download actions
+    // Print & download
     const getPrintOpts = () => ({
       ...state.settings,
       title: ($("design-title").value || "").trim() || "협동화 도안",
@@ -1183,7 +1232,7 @@
       showToast("전체 테두리선 PNG를 다운로드했습니다.", "ok");
     });
 
-    // Save & Archive actions
+    // Save & Archive
     $("btn-save-top").addEventListener("click", () => saveCurrentDesign(false));
     $("btn-save-current").addEventListener("click", () => saveCurrentDesign(false));
     $("btn-save-as-new").addEventListener("click", () => saveCurrentDesign(true));
@@ -1197,13 +1246,11 @@
       else if (btn.dataset.action === "delete") deleteSavedDesign(id);
     });
 
-    // Modal
     $("login-modal-close").addEventListener("click", () => ($("login-modal").hidden = true));
     $("login-modal").addEventListener("click", (e) => {
       if (e.target === $("login-modal")) $("login-modal").hidden = true;
     });
 
-    // Responsive re-render on resize
     let resizeTimer = null;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
@@ -1213,7 +1260,6 @@
     bindCanvasEvents();
   }
 
-  // Boot
   renderSampleThumbnails();
   syncSettingsToInputs();
   updateControlsEnabled();
