@@ -29,7 +29,8 @@
 
   function extractChannels(rgba, w, h) {
     const len = w * h;
-    const Y = new Float32Array(len);
+    const Y = new Float32Array(len);  // Rec.601 luminance (for classification & photo NMS)
+    const V = new Float32Array(len);  // Vivid-color-safe brightness (keeps bright red/blue/green fills hollow white!)
     const C1 = new Float32Array(len); // R - G
     const C2 = new Float32Array(len); // 0.5*(R+G) - B
 
@@ -40,7 +41,16 @@
       const g = rgba[p + 1] * a + 255 * (1 - a);
       const b = rgba[p + 2] * a + 255 * (1 - a);
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const chroma = mx - mn;
+
       Y[i] = lum;
+      // Vivid colors (red, blue, green) have high max(R,G,B) & high chroma -> treat as bright fill, NOT black ink!
+      // Dark outlines (black, charcoal, dark sepia) have low max(R,G,B) & low chroma -> stay genuinely dark!
+      const satBoost = chroma > 28 ? Math.min(48, (chroma - 28) * 0.42) : 0;
+      V[i] = clamp(0.82 * mx + 0.18 * lum + satBoost, 0, 255);
+
       C1[i] = r - g;
       C2[i] = 0.5 * (r + g) - b;
       hist[clamp(Math.round(lum), 0, 255)]++;
@@ -70,7 +80,7 @@
       }
     }
 
-    return { Y, C1, C2 };
+    return { Y, V, C1, C2 };
   }
 
   function boxBlurPass(src, dst, w, h, radius) {
@@ -520,12 +530,13 @@
     const extraClean = clamp(Number(opts.cleanLevel) || 0, 0, 3);
     const resScale = Math.max(w, h) / 1000;
 
-    const { Y, C1, C2 } = extractChannels(rgba, w, h);
+    const { Y, V, C1, C2 } = extractChannels(rgba, w, h);
 
-    // Multi-scale valley response: fine scale catches 1-2px eyes/letters, medium scale catches bold borders
+    // Multi-scale valley response on vivid-color-safe V channel:
+    // keeps bright red/blue/green fills (e.g. red letters, Santa hats, ribbons) hollow white while catching every dark outline!
     const rFine = Math.max(2, Math.round(2.2 * resScale));
     const rMed = Math.max(4, Math.round(5.4 * resScale));
-    const { score: valleyScore } = computeMultiScaleValley(Y, w, h, rFine, rMed);
+    const { score: valleyScore } = computeMultiScaleValley(V, w, h, rFine, rMed);
     const detected = classifyImage(Y, C1, C2, valleyScore, w, h);
 
     const effectiveKind = sourceType === "auto" ? detected.kind : sourceType;
@@ -542,9 +553,10 @@
       // === ILLUSTRATION / LINE-ART / CLIPART / WOODBLOCK MODE ===
       // Smooth low-res upscaled screenshots by 1px to remove staircase beading
       const useLowResSmooth = detected.isLowResUpscaled;
+      const Vwork = useLowResSmooth ? gaussianBlur(V, w, h, 1) : V;
       const Ywork = useLowResSmooth ? gaussianBlur(Y, w, h, 1) : Y;
       const vScore = useLowResSmooth
-        ? computeMultiScaleValley(Ywork, w, h, Math.max(2, Math.round(2.5 * resScale)), Math.max(5, Math.round(6.2 * resScale))).score
+        ? computeMultiScaleValley(Vwork, w, h, Math.max(2, Math.round(2.5 * resScale)), Math.max(5, Math.round(6.2 * resScale))).score
         : valleyScore;
 
       const shiftFactor = 1 - fineShift / 85;
