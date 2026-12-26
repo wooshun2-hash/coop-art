@@ -56,41 +56,40 @@
     };
   }
 
-  // Compute source crop rectangle inside the full outline image for grid (rows x cols)
-  // Supports "cover" (fill entire mural without blank borders) or "contain" (fit entire image inside mural)
-  function computeImagePlacement(imgW, imgH, muralAspect, fitMode) {
-    const imgAspect = imgW / imgH;
-    // Returns normalized target rect on full mural canvas (0..1, 0..1) and source rect on image
-    if (fitMode === "contain") {
+  // Compute normalized target rect on full mural canvas (0..1, 0..1) supporting fitMode, zoom (imgScale), and pan (imgOffsetX/Y)
+  function computeImagePlacement(imgW, imgH, muralAspect, opts) {
+    const o = typeof opts === "string" ? { fitMode: opts } : opts || {};
+    const fitMode = o.fitMode || "contain";
+    const imgAspect = imgW / Math.max(1, imgH);
+    const scale = Math.max(40, Math.min(250, Number(o.imgScale) || 100)) / 100;
+    const offX = Math.max(-0.9, Math.min(0.9, Number(o.imgOffsetX) || 0));
+    const offY = Math.max(-0.9, Math.min(0.9, Number(o.imgOffsetY) || 0));
+
+    let baseW, baseH;
+    if (fitMode === "cover") {
       if (imgAspect > muralAspect) {
-        const drawH = muralAspect / imgAspect;
-        return {
-          sx: 0, sy: 0, sw: imgW, sh: imgH,
-          dx: 0, dy: (1 - drawH) / 2, dw: 1, dh: drawH,
-        };
+        baseH = 1;
+        baseW = imgAspect / muralAspect;
       } else {
-        const drawW = imgAspect / muralAspect;
-        return {
-          sx: 0, sy: 0, sw: imgW, sh: imgH,
-          dx: (1 - drawW) / 2, dy: 0, dw: drawW, dh: 1,
-        };
+        baseW = 1;
+        baseH = muralAspect / imgAspect;
       }
     } else {
-      // "cover": crop image cleanly to fill all mural tiles
+      // "contain"
       if (imgAspect > muralAspect) {
-        const cropW = imgH * muralAspect;
-        return {
-          sx: (imgW - cropW) / 2, sy: 0, sw: cropW, sh: imgH,
-          dx: 0, dy: 0, dw: 1, dh: 1,
-        };
+        baseW = 1;
+        baseH = muralAspect / imgAspect;
       } else {
-        const cropH = imgW / muralAspect;
-        return {
-          sx: 0, sy: (imgH - cropH) / 2, sw: imgW, sh: cropH,
-          dx: 0, dy: 0, dw: 1, dh: 1,
-        };
+        baseH = 1;
+        baseW = imgAspect / muralAspect;
       }
     }
+
+    const dw = baseW * scale;
+    const dh = baseH * scale;
+    const dx = (1 - dw) / 2 + offX;
+    const dy = (1 - dh) / 2 + offY;
+    return { sx: 0, sy: 0, sw: imgW, sh: imgH, dx, dy, dw, dh };
   }
 
   // Build composite full-mural canvas mapped cleanly to grid aspect ratio
@@ -113,7 +112,7 @@
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
 
-    const p = computeImagePlacement(outlineCanvas.width, outlineCanvas.height, metrics.aspect, opts.fitMode || "contain");
+    const p = computeImagePlacement(outlineCanvas.width, outlineCanvas.height, metrics.aspect, opts);
     const colorHint = Math.max(0, Math.min(35, Number(opts.colorHint) || 0)) / 100;
 
     if (colorHint > 0 && sourceCanvas) {

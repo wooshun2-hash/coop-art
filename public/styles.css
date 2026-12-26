@@ -438,6 +438,63 @@ a {
   width: 72px;
 }
 
+.zoom-control {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.zoom-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.zoom-btn:disabled,
+.zoom-val:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.zoom-val {
+  min-width: 48px;
+  height: 100%;
+  padding: 0 6px;
+  border: none;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-val:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.zoom-val.modified {
+  color: var(--pri);
+  background: var(--pri-soft);
+}
+
 /* Canvas Viewport */
 .canvas-shell {
   position: relative;
@@ -592,7 +649,11 @@ a {
 }
 
 .paper-stage.mode-grid #display-canvas {
-  cursor: pointer;
+  cursor: grab;
+}
+
+.paper-stage.mode-grid.is-panning #display-canvas {
+  cursor: grabbing;
 }
 
 .paper-stage.mode-compare #display-canvas {

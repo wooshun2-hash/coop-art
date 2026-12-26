@@ -59,6 +59,12 @@
         </div>
 
         <div class="toolbar-group">
+          <div class="zoom-control" id="zoom-control" aria-label="도안 크기 확대·축소">
+            <button id="btn-zoom-out" class="zoom-btn" type="button" title="도안 축소 (−10%)" disabled>−</button>
+            <button id="btn-zoom-reset" class="zoom-val" type="button" title="원래 크기·중앙 위치로 초기화" disabled>100%</button>
+            <button id="btn-zoom-in" class="zoom-btn" type="button" title="도안 확대 (+10%)" disabled>+</button>
+          </div>
+          <span class="tool-sep" aria-hidden="true"></span>
           <button id="btn-undo" class="btn btn-sm btn-ghost" type="button" disabled>되돌리기</button>
           <button id="btn-clear-edits" class="btn btn-sm btn-ghost" type="button" hidden>보정 지우기</button>
           <button id="btn-rotate" class="btn btn-sm" type="button" title="시계 방향 90도 회전" disabled>90° 회전</button>
@@ -300,7 +306,7 @@
                 <button id="btn-download-outline" class="btn btn-block" type="button" disabled>도안 PNG</button>
               </div>
             </div>
-            <p class="ctrl-sub">분할 도안에서 조각을 클릭하면 해당 조각만 따로 재인쇄할 수 있어요.</p>
+            <p class="ctrl-sub">분할 도안을 드래그하면 이미지 위치를 옮길 수 있고, 조각을 클릭하면 해당 조각만 재인쇄할 수 있어요.</p>
           </div>
         </div>
 

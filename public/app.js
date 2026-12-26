@@ -17,6 +17,9 @@
     cols: 5,
     orientation: "portrait",
     fitMode: "contain",
+    imgScale: 100,
+    imgOffsetX: 0,
+    imgOffsetY: 0,
     labelStyle: "coord",
     marginMm: 10,
     showCutMarks: true,
@@ -53,6 +56,7 @@
     selectedTile: null,
     isDrawing: false,
     isComparingDrag: false,
+    panState: null,
     lastPt: null,
 
     settings: { ...DEFAULT_SETTINGS },
@@ -205,6 +209,17 @@
     }
   }
 
+  function updateZoomUI() {
+    const scale = Math.max(40, Math.min(250, Math.round(Number(state.settings.imgScale) || 100)));
+    const moved =
+      scale !== 100 ||
+      Math.abs(Number(state.settings.imgOffsetX) || 0) > 0.002 ||
+      Math.abs(Number(state.settings.imgOffsetY) || 0) > 0.002;
+    const btn = $("btn-zoom-reset");
+    btn.textContent = `${scale}%`;
+    btn.classList.toggle("modified", moved);
+  }
+
   function updateControlsEnabled() {
     const hasImg = Boolean(state.workOutlineCanvas);
     $("btn-save-top").disabled = !hasImg;
@@ -216,6 +231,9 @@
     $("btn-save-as-new").disabled = !hasImg;
     $("tool-eraser").disabled = !hasImg;
     $("tool-pen").disabled = !hasImg;
+    $("btn-zoom-out").disabled = !hasImg;
+    $("btn-zoom-reset").disabled = !hasImg;
+    $("btn-zoom-in").disabled = !hasImg;
     $("btn-rotate").disabled = !hasImg;
     $("btn-flip").disabled = !hasImg;
     $("btn-undo").disabled = !hasImg || state.undoStack.length === 0;
@@ -267,6 +285,7 @@
       chip.classList.toggle("active", match);
     });
 
+    updateZoomUI();
     updateMetricsUI();
   }
 
@@ -611,8 +630,35 @@
     renderDisplayCanvas();
   }
 
+  function adjustImageZoom(deltaPct) {
+    if (!state.workOutlineCanvas) return;
+    if (state.viewMode !== "grid") {
+      setViewMode("grid");
+    }
+    const cur = Number(state.settings.imgScale) || 100;
+    const next = Math.max(40, Math.min(250, Math.round(cur + deltaPct)));
+    if (next === cur) return;
+    state.settings.imgScale = next;
+    updateZoomUI();
+    renderDisplayCanvas();
+    markDirty();
+  }
+
+  function resetImageTransform(silent) {
+    state.settings.imgScale = 100;
+    state.settings.imgOffsetX = 0;
+    state.settings.imgOffsetY = 0;
+    updateZoomUI();
+    if (state.workOutlineCanvas) {
+      renderDisplayCanvas();
+      markDirty();
+      if (!silent) showToast("도안 크기와 위치를 원래대로 맞췄습니다.");
+    }
+  }
+
   function bindCanvasEvents() {
     const display = $("display-canvas");
+    const stage = $("paper-stage");
 
     display.addEventListener("pointerdown", (ev) => {
       if (!state.workOutlineCanvas) return;
@@ -632,16 +678,16 @@
         markDirty();
         updateControlsEnabled();
       } else if (state.viewMode === "grid") {
-        const m = MuralPrinter.computeMuralMetrics(state.settings);
-        const c = Math.max(0, Math.min(m.cols - 1, Math.floor(pt.nx * m.cols)));
-        const r = Math.max(0, Math.min(m.rows - 1, Math.floor(pt.ny * m.rows)));
-        if (state.selectedTile && state.selectedTile.r === r && state.selectedTile.c === c) {
-          state.selectedTile = null;
-        } else {
-          state.selectedTile = { r, c };
-        }
-        updateSelectedTileUI();
-        renderDisplayCanvas();
+        display.setPointerCapture(ev.pointerId);
+        state.panState = {
+          startX: ev.clientX,
+          startY: ev.clientY,
+          startNx: pt.nx,
+          startNy: pt.ny,
+          origOffX: Number(state.settings.imgOffsetX) || 0,
+          origOffY: Number(state.settings.imgOffsetY) || 0,
+          dragging: false,
+        };
       }
     });
 
@@ -650,19 +696,68 @@
         updateCompareFromPointer(ev);
         return;
       }
+      if (state.panState) {
+        const dxPx = ev.clientX - state.panState.startX;
+        const dyPx = ev.clientY - state.panState.startY;
+        if (!state.panState.dragging && Math.hypot(dxPx, dyPx) >= 5) {
+          state.panState.dragging = true;
+          stage.classList.add("is-panning");
+        }
+        if (state.panState.dragging) {
+          const pt = getCanvasCoords(ev);
+          state.settings.imgOffsetX = Math.max(-0.85, Math.min(0.85, state.panState.origOffX + (pt.nx - state.panState.startNx)));
+          state.settings.imgOffsetY = Math.max(-0.85, Math.min(0.85, state.panState.origOffY + (pt.ny - state.panState.startNy)));
+          updateZoomUI();
+          renderDisplayCanvas();
+        }
+        return;
+      }
       if (!state.isDrawing || !state.lastPt) return;
       const pt = getCanvasCoords(ev);
       paintStroke(state.lastPt, pt);
       state.lastPt = pt;
     });
 
-    const endDraw = () => {
+    const endPointer = (ev) => {
+      if (state.panState) {
+        const ps = state.panState;
+        state.panState = null;
+        stage.classList.remove("is-panning");
+        if (ps.dragging) {
+          markDirty();
+        } else if (ev && ev.type === "pointerup" && state.viewMode === "grid") {
+          // Short click (< 5px drag) selects/deselects tile for single-piece print
+          const pt = getCanvasCoords(ev);
+          const m = MuralPrinter.computeMuralMetrics(state.settings);
+          const c = Math.max(0, Math.min(m.cols - 1, Math.floor(pt.nx * m.cols)));
+          const r = Math.max(0, Math.min(m.rows - 1, Math.floor(pt.ny * m.rows)));
+          if (state.selectedTile && state.selectedTile.r === r && state.selectedTile.c === c) {
+            state.selectedTile = null;
+          } else {
+            state.selectedTile = { r, c };
+          }
+          updateSelectedTileUI();
+          renderDisplayCanvas();
+        }
+      }
       state.isDrawing = false;
       state.isComparingDrag = false;
       state.lastPt = null;
     };
-    display.addEventListener("pointerup", endDraw);
-    display.addEventListener("pointercancel", endDraw);
+    display.addEventListener("pointerup", endPointer);
+    display.addEventListener("pointercancel", endPointer);
+
+    // Smooth mouse-wheel zoom over the mural canvas
+    display.addEventListener(
+      "wheel",
+      (ev) => {
+        if (!state.workOutlineCanvas || state.viewMode !== "grid") return;
+        ev.preventDefault();
+        const step = ev.deltaY < 0 ? 5 : -5;
+        adjustImageZoom(step);
+      },
+      { passive: false }
+    );
   }
 
   // Pick optimal A4 orientation automatically to best match uploaded image aspect ratio
@@ -683,6 +778,9 @@
     state.settings.preset = "auto";
     state.settings.fineDetail = 0;
     state.settings.cleanLevel = 0;
+    state.settings.imgScale = 100;
+    state.settings.imgOffsetX = 0;
+    state.settings.imgOffsetY = 0;
     state.selectedTile = null;
 
     const iw = imgEl.naturalWidth || imgEl.width;
@@ -1034,6 +1132,10 @@
       updateControlsEnabled();
       showToast("수동 보정을 초기화했습니다.");
     });
+
+    $("btn-zoom-out").addEventListener("click", () => adjustImageZoom(-10));
+    $("btn-zoom-in").addEventListener("click", () => adjustImageZoom(10));
+    $("btn-zoom-reset").addEventListener("click", () => resetImageTransform(false));
 
     $("btn-rotate").addEventListener("click", () => {
       state.settings.rotation = (state.settings.rotation + 90) % 360;
