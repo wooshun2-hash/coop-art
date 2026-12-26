@@ -211,15 +211,31 @@
     }
   }
 
+  function syncRangeFill(el) {
+    if (!el) return;
+    const min = Number(el.min) || 0;
+    const max = Number(el.max) || 100;
+    const val = Number(el.value);
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    el.style.setProperty("--pct", `${Math.max(0, Math.min(100, pct))}%`);
+  }
+
   function updateZoomUI() {
     const scale = Math.max(40, Math.min(250, Math.round(Number(state.settings.imgScale) || 100)));
     const moved =
       scale !== 100 ||
       Math.abs(Number(state.settings.imgOffsetX) || 0) > 0.002 ||
       Math.abs(Number(state.settings.imgOffsetY) || 0) > 0.002;
+    const slider = $("opt-zoom");
+    if (slider) {
+      slider.value = String(scale);
+      syncRangeFill(slider);
+    }
     const btn = $("btn-zoom-reset");
-    btn.textContent = `${scale}%`;
-    btn.classList.toggle("modified", moved);
+    if (btn) {
+      btn.textContent = `${scale}%`;
+      btn.classList.toggle("modified", moved);
+    }
   }
 
   function updateControlsEnabled() {
@@ -233,9 +249,8 @@
     $("btn-save-as-new").disabled = !hasImg;
     $("tool-eraser").disabled = !hasImg;
     $("tool-pen").disabled = !hasImg;
-    $("btn-zoom-out").disabled = !hasImg;
+    $("opt-zoom").disabled = !hasImg;
     $("btn-zoom-reset").disabled = !hasImg;
-    $("btn-zoom-in").disabled = !hasImg;
     $("btn-rotate").disabled = !hasImg;
     $("btn-flip").disabled = !hasImg;
     $("btn-undo").disabled = !hasImg || state.undoStack.length === 0;
@@ -293,6 +308,7 @@
       chip.classList.toggle("active", match);
     });
 
+    document.querySelectorAll(".ui-range").forEach(syncRangeFill);
     updateZoomUI();
     updateMetricsUI();
   }
@@ -1042,6 +1058,8 @@
     document.querySelectorAll(".tab-pane").forEach((pane) => {
       pane.classList.toggle("active", pane.id === `tab-${tabName}`);
     });
+    const footer = $("panel-footer");
+    if (footer) footer.hidden = tabName !== "studio";
   }
 
   function renderSampleThumbnails() {
@@ -1142,8 +1160,14 @@
       showToast("수동 보정을 초기화했습니다.");
     });
 
-    $("btn-zoom-out").addEventListener("click", () => adjustImageZoom(-10));
-    $("btn-zoom-in").addEventListener("click", () => adjustImageZoom(10));
+    $("opt-zoom").addEventListener("input", (e) => {
+      if (!state.workOutlineCanvas) return;
+      if (state.viewMode !== "grid") setViewMode("grid");
+      state.settings.imgScale = Math.max(40, Math.min(250, Number(e.target.value) || 100));
+      updateZoomUI();
+      renderDisplayCanvas();
+      markDirty();
+    });
     $("btn-zoom-reset").addEventListener("click", () => resetImageTransform(false));
 
     $("btn-rotate").addEventListener("click", () => {
@@ -1192,6 +1216,7 @@
       const v = Number(e.target.value);
       state.settings.fineDetail = v;
       $("val-fine-detail").textContent = formatFineDetail(v);
+      syncRangeFill(e.target);
       scheduleReextract();
     });
 
@@ -1199,6 +1224,7 @@
       const v = Number(e.target.value);
       state.settings.cleanLevel = v;
       $("val-clean-level").textContent = formatCleanLevel(v);
+      syncRangeFill(e.target);
       scheduleReextract();
     });
 
@@ -1206,6 +1232,7 @@
       const v = Number(e.target.value);
       state.settings.lineDarkness = v;
       $("val-darkness").textContent = `${v}%`;
+      syncRangeFill(e.target);
       scheduleReextract();
     });
 
@@ -1213,6 +1240,7 @@
       const v = Number(e.target.value);
       state.settings.colorHint = v;
       $("val-color-hint").textContent = `${v}%`;
+      syncRangeFill(e.target);
       renderDisplayCanvas();
       markDirty();
     });
@@ -1284,6 +1312,7 @@
     $("opt-margin").addEventListener("input", (e) => {
       state.settings.marginMm = Number(e.target.value);
       $("val-margin").textContent = `${state.settings.marginMm}mm`;
+      syncRangeFill(e.target);
       updateMetricsUI();
       renderDisplayCanvas();
       markDirty();

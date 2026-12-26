@@ -140,13 +140,13 @@
       </div>
 
       <div class="panel-body">
-        <!-- Tab 1: One-Click Outline Style + Class Split + Print -->
+        <!-- Tab 1: One-Click Outline Style + Class Split + Zoom Slider -->
         <div class="tab-pane active" id="tab-studio" role="tabpanel">
           <!-- Step 1: Outline Style -->
           <div class="ctrl-section">
             <div class="ctrl-head">
-              <h2 class="ctrl-title">1. 테두리선 스타일</h2>
-              <span class="ctrl-sub" id="detect-hint">자동 최적화 적용</span>
+              <h2 class="ctrl-title"><span class="step-num" aria-hidden="true">1</span>테두리선 스타일</h2>
+              <span class="detect-pill" id="detect-hint">자동 최적화</span>
             </div>
 
             <div class="preset-style-grid" id="preset-style-grid">
@@ -164,21 +164,23 @@
               </button>
             </div>
 
-            <div class="inline-row">
-              <span class="inline-label">이미지 유형</span>
-              <div class="segmented segmented-fill" id="source-type-group" role="radiogroup" aria-label="이미지 유형">
-                <button class="active" type="button" data-source-type="auto">자동</button>
-                <button type="button" data-source-type="illustration">선화·그림</button>
-                <button type="button" data-source-type="photo">사진·명화</button>
+            <div class="prop-stack">
+              <div class="prop-row">
+                <span class="prop-label">이미지 유형</span>
+                <div class="segmented segmented-fill" id="source-type-group" role="radiogroup" aria-label="이미지 유형">
+                  <button class="active" type="button" data-source-type="auto">자동</button>
+                  <button type="button" data-source-type="illustration">선화·그림</button>
+                  <button type="button" data-source-type="photo">사진·명화</button>
+                </div>
               </div>
-            </div>
 
-            <div class="inline-row">
-              <span class="inline-label">선 굵기</span>
-              <div class="segmented segmented-fill" id="thickness-group" role="radiogroup" aria-label="선 굵기">
-                <button class="active" type="button" data-thickness="0">얇게</button>
-                <button type="button" data-thickness="1">보통</button>
-                <button type="button" data-thickness="2">굵게</button>
+              <div class="prop-row">
+                <span class="prop-label">선 굵기</span>
+                <div class="segmented segmented-fill" id="thickness-group" role="radiogroup" aria-label="선 굵기">
+                  <button class="active" type="button" data-thickness="0">얇게</button>
+                  <button type="button" data-thickness="1">보통</button>
+                  <button type="button" data-thickness="2">굵게</button>
+                </div>
               </div>
             </div>
 
@@ -190,7 +192,7 @@
                     <label for="opt-fine-detail">선량 미세 조정</label>
                     <span class="slider-val" id="val-fine-detail">기본</span>
                   </div>
-                  <input id="opt-fine-detail" type="range" min="-35" max="35" value="0">
+                  <input id="opt-fine-detail" class="ui-range" type="range" min="-35" max="35" value="0">
                 </div>
 
                 <div class="slider-row">
@@ -198,7 +200,7 @@
                     <label for="opt-clean-level">작은 잡티 더 지우기</label>
                     <span class="slider-val" id="val-clean-level">기본</span>
                   </div>
-                  <input id="opt-clean-level" type="range" min="0" max="3" value="0">
+                  <input id="opt-clean-level" class="ui-range" type="range" min="0" max="3" value="0">
                 </div>
 
                 <div class="slider-row">
@@ -206,7 +208,7 @@
                     <label for="opt-darkness">선 진하기 (색연필용 연하게)</label>
                     <span class="slider-val" id="val-darkness">96%</span>
                   </div>
-                  <input id="opt-darkness" type="range" min="45" max="100" value="96">
+                  <input id="opt-darkness" class="ui-range" type="range" min="45" max="100" value="96">
                 </div>
 
                 <div class="slider-row">
@@ -214,7 +216,7 @@
                     <label for="opt-color-hint">색칠 참고용 원본 비추기</label>
                     <span class="slider-val" id="val-color-hint">0%</span>
                   </div>
-                  <input id="opt-color-hint" type="range" min="0" max="25" value="0">
+                  <input id="opt-color-hint" class="ui-range" type="range" min="0" max="25" value="0">
                 </div>
 
                 <label class="check-row" for="opt-invert">
@@ -227,16 +229,17 @@
             </details>
           </div>
 
-          <!-- Step 2: Class Split -->
+          <!-- Step 2: Class Split & Zoom Slider -->
           <div class="ctrl-section">
             <div class="ctrl-head">
-              <h2 class="ctrl-title">2. 학급 인원수 (조각 분할)</h2>
-              <span class="ctrl-sub" id="stat-summary">20조각 · 95×111cm</span>
+              <h2 class="ctrl-title"><span class="step-num" aria-hidden="true">2</span>조각 분할 · 배율</h2>
+              <span class="ctrl-sub" id="stat-summary">20조각 · 약 95×111cm</span>
             </div>
 
-            <div class="preset-chips" id="preset-chips">
+            <div class="preset-chips-grid" id="preset-chips">
               <button class="preset-chip" type="button" data-rows="2" data-cols="2">4명</button>
               <button class="preset-chip" type="button" data-rows="3" data-cols="3">9명</button>
+              <button class="preset-chip" type="button" data-rows="3" data-cols="4">12명</button>
               <button class="preset-chip" type="button" data-rows="4" data-cols="4">16명</button>
               <button class="preset-chip active" type="button" data-rows="4" data-cols="5">20명</button>
               <button class="preset-chip" type="button" data-rows="4" data-cols="6">24명</button>
@@ -246,30 +249,35 @@
               <button class="preset-chip" type="button" data-rows="6" data-cols="6">36명</button>
             </div>
 
-            <div class="compact-split-row">
-              <div class="compact-rc">
-                <label class="sr-only" for="opt-rows">세로 행</label>
-                <input id="opt-rows" type="number" min="1" max="12" value="4" aria-label="세로 행 수">
-                <span>행 ×</span>
-                <label class="sr-only" for="opt-cols">가로 열</label>
-                <input id="opt-cols" type="number" min="1" max="12" value="5" aria-label="가로 열 수">
-                <span>열</span>
+            <div class="prop-stack">
+              <div class="prop-row">
+                <span class="prop-label">직접 분할</span>
+                <div class="compact-split-row">
+                  <div class="compact-rc">
+                    <label class="sr-only" for="opt-rows">세로 행</label>
+                    <input id="opt-rows" type="number" min="1" max="12" value="4" aria-label="세로 행 수">
+                    <span>×</span>
+                    <label class="sr-only" for="opt-cols">가로 열</label>
+                    <input id="opt-cols" type="number" min="1" max="12" value="5" aria-label="가로 열 수">
+                  </div>
+
+                  <div class="segmented" id="orient-group" role="radiogroup" aria-label="A4 용지 방향">
+                    <button class="active" type="button" data-orient="portrait">A4 세로</button>
+                    <button type="button" data-orient="landscape">A4 가로</button>
+                  </div>
+                </div>
               </div>
 
-              <div class="segmented" id="orient-group" role="radiogroup" aria-label="A4 용지 방향">
-                <button class="active" type="button" data-orient="portrait">A4 세로</button>
-                <button type="button" data-orient="landscape">A4 가로</button>
+              <div class="prop-row">
+                <label class="prop-label" for="opt-zoom">도안 배율</label>
+                <div class="zoom-slider-box">
+                  <input id="opt-zoom" class="ui-range" type="range" min="40" max="250" step="1" value="100" disabled aria-label="도안 이미지 배율 조절">
+                  <button id="btn-zoom-reset" class="zoom-badge" type="button" title="클릭하면 100% 중앙으로 초기화" disabled>100%</button>
+                </div>
               </div>
             </div>
 
-            <div class="inline-row">
-              <span class="inline-label">도안 크기</span>
-              <div class="zoom-control zoom-control-wide" id="zoom-control" aria-label="도안 크기 확대·축소">
-                <button id="btn-zoom-out" class="zoom-btn" type="button" title="도안 축소 (−10%)" disabled>−</button>
-                <button id="btn-zoom-reset" class="zoom-val" type="button" title="원래 크기·중앙 위치로 초기화" disabled>100%</button>
-                <button id="btn-zoom-in" class="zoom-btn" type="button" title="도안 확대 (+10%)" disabled>+</button>
-              </div>
-            </div>
+            <p class="pan-tip">도안을 드래그해 위치를 맞추고, 조각을 클릭해 개별 재인쇄할 수 있어요.</p>
 
             <details class="adv-accordion" id="adv-print">
               <summary>인쇄 상세 옵션 (번호 · 여백 · 이름칸)</summary>
@@ -296,7 +304,7 @@
                     <label for="opt-margin">인쇄 여백</label>
                     <span class="slider-val" id="val-margin">10mm</span>
                   </div>
-                  <input id="opt-margin" type="range" min="5" max="18" value="10">
+                  <input id="opt-margin" class="ui-range" type="range" min="5" max="18" value="10">
                 </div>
 
                 <label class="check-row" for="opt-cutmarks">
@@ -317,21 +325,6 @@
                 </label>
               </div>
             </details>
-          </div>
-
-          <!-- Step 3: Print & Download -->
-          <div class="ctrl-section">
-            <h2 class="ctrl-title">3. 인쇄 및 저장</h2>
-            <div class="action-stack">
-              <button id="btn-print-all" class="btn btn-accent btn-lg btn-block" type="button" disabled>
-                전체 조각 인쇄 / PDF 저장
-              </button>
-              <div class="action-row-2">
-                <button id="btn-download-zip" class="btn btn-block" type="button" disabled>전체 조각 ZIP</button>
-                <button id="btn-download-outline" class="btn btn-block" type="button" disabled>도안 PNG</button>
-              </div>
-            </div>
-            <p class="ctrl-sub">분할 도안을 드래그하면 이미지 위치를 옮길 수 있고, 조각을 클릭하면 해당 조각만 재인쇄할 수 있어요.</p>
           </div>
         </div>
 
@@ -373,6 +366,17 @@
               <div id="designs-list" class="designs-list"></div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Docked Bottom Export Footer (always 1 click away) -->
+      <div class="panel-footer" id="panel-footer">
+        <button id="btn-print-all" class="btn btn-accent btn-lg btn-block" type="button" disabled>
+          전체 조각 인쇄 / PDF 저장
+        </button>
+        <div class="action-row-2">
+          <button id="btn-download-zip" class="btn btn-block" type="button" disabled>전체 조각 ZIP</button>
+          <button id="btn-download-outline" class="btn btn-block" type="button" disabled>도안 PNG</button>
         </div>
       </div>
     </aside>
