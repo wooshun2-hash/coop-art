@@ -165,6 +165,15 @@
             </div>
 
             <div class="inline-row">
+              <span class="inline-label">이미지 유형</span>
+              <div class="segmented segmented-fill" id="source-type-group" role="radiogroup" aria-label="이미지 유형">
+                <button class="active" type="button" data-source-type="auto">자동</button>
+                <button type="button" data-source-type="illustration">선화·그림</button>
+                <button type="button" data-source-type="photo">사진·명화</button>
+              </div>
+            </div>
+
+            <div class="inline-row">
               <span class="inline-label">선 굵기</span>
               <div class="segmented segmented-fill" id="thickness-group" role="radiogroup" aria-label="선 굵기">
                 <button class="active" type="button" data-thickness="0">얇게</button>
@@ -190,6 +199,14 @@
                     <span class="slider-val" id="val-clean-level">기본</span>
                   </div>
                   <input id="opt-clean-level" type="range" min="0" max="3" value="0">
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="opt-darkness">선 진하기 (색연필용 연하게)</label>
+                    <span class="slider-val" id="val-darkness">96%</span>
+                  </div>
+                  <input id="opt-darkness" type="range" min="45" max="100" value="96">
                 </div>
 
                 <div class="slider-row">
@@ -293,6 +310,10 @@
                 <label class="check-row" for="opt-include-guide">
                   <span>1페이지에 교사용 전체 배치도 포함</span>
                   <input id="opt-include-guide" type="checkbox" checked>
+                </label>
+                <label class="check-row" for="opt-color-guide">
+                  <span>전체 배치도를 원본 컬러 참고본으로 출력</span>
+                  <input id="opt-color-guide" type="checkbox" checked>
                 </label>
               </div>
             </details>

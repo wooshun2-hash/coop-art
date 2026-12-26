@@ -262,7 +262,7 @@
   }
 
   // Render Page 1: Teacher Assembly Guide Map (전체 배치도)
-  function renderAssemblyMapCanvas(muralCanvas, opts, dpiScale) {
+  function renderAssemblyMapCanvas(muralCanvas, opts, dpiScale, colorMuralCanvas) {
     const metrics = computeMuralMetrics(opts);
     const pxPerMm = dpiScale || 5.9;
     const pageW = Math.round(metrics.pageW * pxPerMm);
@@ -308,7 +308,8 @@
     const drawX = Math.round((pageW - drawW) / 2);
     const drawY = Math.round(topOffset + (availH - drawH) / 2);
 
-    ctx.drawImage(muralCanvas, drawX, drawY, drawW, drawH);
+    const guideSource = opts.colorGuide !== false && colorMuralCanvas ? colorMuralCanvas : muralCanvas;
+    ctx.drawImage(guideSource, drawX, drawY, drawW, drawH);
 
     // Draw grid + piece labels
     const cellW = drawW / metrics.cols;
@@ -345,11 +346,11 @@
         const cy = drawY + r * cellH + cellH / 2;
         const tw = ctx.measureText(lbl).width + labelFont * 0.7;
         const th = labelFont * 1.45;
-        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
         ctx.beginPath();
         ctx.roundRect(cx - tw / 2, cy - th / 2, tw, th, labelFont * 0.35);
         ctx.fill();
-        ctx.strokeStyle = "rgba(216, 87, 56, 0.55)";
+        ctx.strokeStyle = "rgba(216, 87, 56, 0.6)";
         ctx.lineWidth = Math.max(1, pxPerMm * 0.2);
         ctx.stroke();
         ctx.fillStyle = "#b53f23";
@@ -371,6 +372,10 @@
   async function printMural(outlineCanvas, sourceCanvas, opts, onlyTile) {
     const metrics = computeMuralMetrics(opts);
     const muralCanvas = buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
+    const colorMuralCanvas =
+      opts.colorGuide !== false && sourceCanvas
+        ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 1800)
+        : null;
     const printRoot = document.getElementById("print-root");
     if (!printRoot) return;
 
@@ -391,7 +396,7 @@
       pages.push(renderTileCanvas(muralCanvas, opts, onlyTile.r, onlyTile.c, 6.2));
     } else {
       if (opts.includeGuide !== false) {
-        pages.push(renderAssemblyMapCanvas(muralCanvas, opts, 5.6));
+        pages.push(renderAssemblyMapCanvas(muralCanvas, opts, 5.6, colorMuralCanvas));
       }
       for (let r = 0; r < metrics.rows; r++) {
         for (let c = 0; c < metrics.cols; c++) {
@@ -533,9 +538,13 @@
   async function downloadAllPiecesZip(outlineCanvas, sourceCanvas, opts) {
     const metrics = computeMuralMetrics(opts);
     const muralCanvas = buildMuralCanvas(outlineCanvas, sourceCanvas, opts, 2400);
+    const colorMuralCanvas =
+      opts.colorGuide !== false && sourceCanvas
+        ? buildMuralCanvas(sourceCanvas, null, { ...opts, colorHint: 0 }, 1800)
+        : null;
     const files = [];
 
-    const guideCanvas = renderAssemblyMapCanvas(muralCanvas, opts, 5.6);
+    const guideCanvas = renderAssemblyMapCanvas(muralCanvas, opts, 5.6, colorMuralCanvas);
     files.push({
       name: "00_전체배치도.png",
       data: await canvasToUint8Array(guideCanvas),

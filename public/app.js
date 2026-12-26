@@ -4,13 +4,14 @@
   const $ = (id) => document.getElementById(id);
 
   const DEFAULT_SETTINGS = {
-    preset: "auto", // "auto" | "simple" | "detail"
-    thickness: 0,   // 0 (얇게·기본) | 1 (보통) | 2 (굵게)
-    fineDetail: 0,  // -35..35 (0 = 자동)
-    cleanLevel: 0,  // 0..3 (0 = 자동)
-    colorHint: 0,   // 0..25%
+    preset: "auto",     // "auto" | "simple" | "detail"
+    sourceType: "auto", // "auto" | "illustration" | "photo"
+    thickness: 0,       // 0 (얇게·기본) | 1 (보통) | 2 (굵게)
+    fineDetail: 0,      // -35..35 (0 = 자동)
+    cleanLevel: 0,      // 0..3 (0 = 자동)
+    colorHint: 0,       // 0..25%
     invert: false,
-    lineDarkness: 95,
+    lineDarkness: 96,
     rotation: 0,
     flipH: false,
     rows: 4,
@@ -25,6 +26,7 @@
     showCutMarks: true,
     showNameField: true,
     includeGuide: true,
+    colorGuide: true,
   };
 
   const state = {
@@ -254,6 +256,9 @@
     document.querySelectorAll("#preset-style-grid .style-card").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.preset === s.preset);
     });
+    document.querySelectorAll("#source-type-group button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.sourceType === (s.sourceType || "auto"));
+    });
     document.querySelectorAll("#thickness-group button").forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.thickness) === Number(s.thickness));
     });
@@ -262,6 +267,8 @@
     $("val-fine-detail").textContent = formatFineDetail(Number(s.fineDetail));
     $("opt-clean-level").value = s.cleanLevel;
     $("val-clean-level").textContent = formatCleanLevel(Number(s.cleanLevel));
+    $("opt-darkness").value = s.lineDarkness ?? 96;
+    $("val-darkness").textContent = `${s.lineDarkness ?? 96}%`;
     $("opt-color-hint").value = s.colorHint;
     $("val-color-hint").textContent = `${s.colorHint}%`;
     $("opt-invert").checked = Boolean(s.invert);
@@ -279,6 +286,7 @@
     $("opt-cutmarks").checked = s.showCutMarks !== false;
     $("opt-namefield").checked = s.showNameField !== false;
     $("opt-include-guide").checked = s.includeGuide !== false;
+    $("opt-color-guide").checked = s.colorGuide !== false;
 
     document.querySelectorAll("#preset-chips .preset-chip").forEach((chip) => {
       const match = Number(chip.dataset.rows) === s.rows && Number(chip.dataset.cols) === s.cols;
@@ -776,6 +784,7 @@
     state.settings.rotation = 0;
     state.settings.flipH = false;
     state.settings.preset = "auto";
+    state.settings.sourceType = "auto";
     state.settings.fineDetail = 0;
     state.settings.cleanLevel = 0;
     state.settings.imgScale = 100;
@@ -1160,6 +1169,15 @@
       });
     });
 
+    // Image type override (auto / illustration / photo)
+    document.querySelectorAll("#source-type-group button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.sourceType = btn.dataset.sourceType;
+        syncSettingsToInputs();
+        scheduleReextract();
+      });
+    });
+
     // 3-step line thickness buttons
     document.querySelectorAll("#thickness-group button").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1184,6 +1202,13 @@
       scheduleReextract();
     });
 
+    $("opt-darkness").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      state.settings.lineDarkness = v;
+      $("val-darkness").textContent = `${v}%`;
+      scheduleReextract();
+    });
+
     $("opt-color-hint").addEventListener("input", (e) => {
       const v = Number(e.target.value);
       state.settings.colorHint = v;
@@ -1200,9 +1225,11 @@
     $("btn-reset-outline").addEventListener("click", () => {
       Object.assign(state.settings, {
         preset: "auto",
+        sourceType: "auto",
         thickness: 0,
         fineDetail: 0,
         cleanLevel: 0,
+        lineDarkness: 96,
         colorHint: 0,
         invert: false,
       });
@@ -1272,6 +1299,10 @@
     });
     $("opt-include-guide").addEventListener("change", (e) => {
       state.settings.includeGuide = e.target.checked;
+      markDirty();
+    });
+    $("opt-color-guide").addEventListener("change", (e) => {
+      state.settings.colorGuide = e.target.checked;
       markDirty();
     });
 

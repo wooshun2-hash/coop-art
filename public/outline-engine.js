@@ -1,19 +1,30 @@
 /**
- * 협동화 자동 최적화 테두리선 추출 엔진 (v4 — Self-Tuned Hybrid Coloring-Book Engine)
+ * 협동화 자동 최적화 테두리선 추출 엔진 (v6 — Multi-Scale Soft Anti-Aliased Dual-Track Engine)
  *
- * 5종 실전 테스트(복주머니 클립아트 · 교실 웹툰 · 무테 동화 · 실사 동물 · 한옥 풍경) 기반 최적화:
- * - Track 1 (선화·눈·글자 추출): Tight Gaussian Division (Color-Dodge Sketch)
- *   → 기존 어두운 테두리선의 중심만 단일선으로 추출 (이중선·눈 뭉개짐 없음)
- *   → 어두운 머리카락·칠판·밤하늘 내부는 자동으로 하얗게 비워 인쇄 토너 절감
- * - Track 2 (무테·사진 윤곽선 추출): Edge-Preserving Bilateral + 다채널(L, R-G, B-Y) 4방향 정밀 1px NMS
- *   → 색·명암 경계를 정확히 1px 단일선으로 추출, 기존 선 주변은 자동 억제해 이중선 방지
- * - 연결 요소 기반 잡티 제거(Connected-Component Pruning) + 기본 선 굵기 최저(0)
+ * 10종 실제 공개 이미지(봄동산 협동화 · 복주머니 클립아트 · 오픈클립아트 · 카툰 동물 ·
+ * 호쿠사이 판화 · 피터래빗 동화 · 고흐 별이빛나는밤 · 모네 수련 · 고양이 벚꽃 실사) 기반 튜닝:
+ *
+ * 1. 정밀 자동 판별(선화·일러스트 vs 사진·명화):
+ *    - 선(경계)을 제외한 '배경 면 내부'의 미세 노이즈와 얇은 어두운 골짜기(선화) 비율로 정확 판별
+ *    - 수동 강제 선택(sourceType: "auto" | "illustration" | "photo")도 지원
+ * 2. 선화·일러스트 트랙 (Multi-Scale Gaussian Color-Dodge + Smoothstep Anti-Aliasing):
+ *    - r=2(초미세 눈·입·글자·꽃잎) + r=5(굵은 외곽선·리본·테두리) 멀티스케일 융합
+ *    - 딱딱한 이진화 대신 부드러운 S-커브 안티앨리어싱으로 2×2px 눈·한글 글자까지 원화처럼 선명하게 보존
+ *    - 어두운 머리카락·칠판·밤하늘 내부는 자동으로 하얗게 비워 인쇄 토너 절약
+ *    - 선이 없는 색상 경계(무지개·구름 등)만 기존 선 주변을 피해 1px 단일선으로 자동 보완
+ * 3. 사진·명화 트랙 (Edge-Preserving Bilateral + 다채널 4방향 1px NMS + 연결 영역 잡티 제거):
+ *    - 피부·풀잎·유화 붓터치 노이즈는 정리하고 주요 사물 윤곽선만 인쇄하기 좋게 추출
  */
 (function (global) {
   "use strict";
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
   }
 
   function extractChannels(rgba, w, h) {
@@ -35,7 +46,7 @@
       hist[clamp(Math.round(lum), 0, 255)]++;
     }
 
-    // Gentle auto-levels only for washed-out images
+    // Gentle auto-levels only for noticeably low-contrast images
     const lowTarget = len * 0.015;
     const highTarget = len * 0.985;
     let acc = 0, pLow = 0, pHigh = 255;
@@ -50,9 +61,9 @@
     }
 
     const span = pHigh - pLow;
-    if (span > 30 && span < 205) {
-      const lo = pLow * 0.55;
-      const hi = 255 - (255 - pHigh) * 0.55;
+    if (span > 30 && span < 195) {
+      const lo = pLow * 0.5;
+      const hi = 255 - (255 - pHigh) * 0.5;
       const invSpan = 255 / Math.max(20, hi - lo);
       for (let i = 0; i < len; i++) {
         Y[i] = clamp((Y[i] - lo) * invSpan, 0, 255);
@@ -62,7 +73,6 @@
     return { Y, C1, C2 };
   }
 
-  // Fast separable 1D box blur (2 passes = smooth Gaussian approximation in O(N))
   function boxBlurPass(src, dst, w, h, radius) {
     const r = Math.max(1, Math.round(radius));
     const tmp = new Float32Array(w * h);
@@ -102,35 +112,28 @@
     return b;
   }
 
-  // O(N) sliding-window max filter (used for binary mask dilation)
-  function maxFilterMask(bin, w, h, radius) {
+  function dilateBinaryMask(mask, w, h, radius) {
     const r = Math.max(1, Math.round(radius));
     const len = w * h;
     const tmp = new Uint8Array(len);
     const dst = new Uint8Array(len);
 
-    // Horizontal dilation
     for (let y = 0; y < h; y++) {
       const row = y * w;
       let count = 0;
-      for (let x = 0; x <= Math.min(w - 1, r); x++) {
-        if (bin[row + x] === 0) count++;
-      }
+      for (let x = 0; x <= Math.min(w - 1, r); x++) if (mask[row + x]) count++;
       for (let x = 0; x < w; x++) {
         tmp[row + x] = count > 0 ? 1 : 0;
         const outL = x - r;
         const inR = x + r + 1;
-        if (outL >= 0 && bin[row + outL] === 0) count--;
-        if (inR < w && bin[row + inR] === 0) count++;
+        if (outL >= 0 && mask[row + outL]) count--;
+        if (inR < w && mask[row + inR]) count++;
       }
     }
 
-    // Vertical dilation
     for (let x = 0; x < w; x++) {
       let count = 0;
-      for (let y = 0; y <= Math.min(h - 1, r); y++) {
-        if (tmp[y * w + x]) count++;
-      }
+      for (let y = 0; y <= Math.min(h - 1, r); y++) if (tmp[y * w + x]) count++;
       for (let y = 0; y < h; y++) {
         dst[y * w + x] = count > 0 ? 1 : 0;
         const outT = y - r;
@@ -142,7 +145,6 @@
     return dst;
   }
 
-  // Fast separable 1D bilateral filter (edge-preserving smoothing)
   function bilateral1D(src, w, h, radius, sigmaR) {
     const r = Math.max(1, Math.round(radius));
     const len = w * h;
@@ -196,41 +198,52 @@
     return dst;
   }
 
-  /**
-   * Track 1: Tight Gaussian Division (Color-Dodge Sketch Valley Extractor)
-   * - Extracts true thin dark strokes (drawn outlines, eyes, smile, text) as clean single strokes!
-   * - Leaves wide dark fills (dark brown hair, chalkboard, night sky, dark clothes) PURE WHITE!
-   */
-  function computeSketchDivision(Y, w, h, radius) {
-    const bg = gaussianBlur(Y, w, h, radius);
+  // Multi-scale Gaussian Color-Dodge valley response (preserves 2x2 eyes AND thick frames while keeping dark fills white!)
+  function computeMultiScaleValley(Y, w, h, rFine, rMed) {
+    const bgFine = gaussianBlur(Y, w, h, rFine);
+    const bgMed = gaussianBlur(Y, w, h, rMed);
     const len = w * h;
     const score = new Float32Array(len);
 
     for (let i = 0; i < len; i++) {
-      const b = bg[i];
       const y = Y[i];
-      if (y >= b || b < 22) continue;
-      const drop = b - y;
-      // Color-dodge darkness ratio weighted by genuine luminance drop
-      const ratio = drop / Math.max(36, b);
-      // Attenuate faint low-contrast shadows in already-bright regions
-      score[i] = ratio * Math.min(1, drop / 24) * 255;
+      let s1 = 0;
+      const bf = bgFine[i];
+      if (bf > 24 && y < bf) {
+        const drop = bf - y;
+        if (drop > 6) {
+          s1 = (drop / Math.max(38, bf)) * Math.min(1, (drop - 5) / 22) * 285;
+        }
+      }
+
+      let s2 = 0;
+      const bm = bgMed[i];
+      if (bm > 24 && y < bm) {
+        const drop = bm - y;
+        if (drop > 8) {
+          s2 = (drop / Math.max(38, bm)) * Math.min(1, (drop - 6) / 26) * 255;
+        }
+      }
+
+      score[i] = s1 > s2 ? s1 : s2;
     }
-    return score;
+    return { score, bgFine, bgMed };
   }
 
   /**
-   * 3-Way Auto-Classification:
-   * - "outlined": Illustrations/clipart/webtoons with genuine thin dark outlines
-   * - "lineless": Flat/storybook/watercolor illustrations without dark outlines
-   * - "photo": Natural photographs with rich textures/gradients
+   * Accurate Illustration vs Photo/Painting Classifier
+   * Key insight: Measure interior smoothness ONLY on non-edge pixels (grad < 18),
+   * so dense detailed illustrations (like spring_mural with 20 kids & flowers!) are NEVER
+   * misclassified as noisy photos!
    */
-  function classifyImage(Y, C1, C2, sketchScore, w, h) {
-    let flatCount = 0;
-    let darkInkStrokeCount = 0;
-    let microNoiseSum = 0;
+  function classifyImage(Y, C1, C2, valleyScore, w, h) {
+    let interiorCount = 0;
+    let interiorNoiseSum = 0;
+    let veryFlatCount = 0;
+    let brightCount = 0;
+    let crispInkOnBright = 0;
     let total = 0;
-    const step = Math.max(1, Math.floor(Math.min(w, h) / 220));
+    const step = Math.max(1, Math.floor(Math.min(w, h) / 240));
 
     for (let y = 2; y < h - 2; y += step) {
       const row = y * w;
@@ -239,41 +252,49 @@
         const v = Y[idx];
         const gY = Math.abs(Y[idx + 1] - Y[idx - 1]) + Math.abs(Y[idx + w] - Y[idx - w]);
         const gC = Math.abs(C1[idx + 1] - C1[idx - 1]) + Math.abs(C2[idx + 1] - C2[idx - 1]);
-        if (gY < 10 && gC < 14) flatCount++;
 
-        const avg4 = 0.25 * (Y[idx - 1] + Y[idx + 1] + Y[idx - w] + Y[idx + w]);
-        microNoiseSum += Math.abs(v - avg4);
+        if (gY < 6 && gC < 10) veryFlatCount++;
+        if (v > 165) brightCount++;
 
-        // True drawn outline pixel: genuinely dark (Y < 92) AND sharply darker than local Gaussian avg
-        if (v < 92 && sketchScore[idx] > 48) {
-          darkInkStrokeCount++;
+        // Only measure micro-texture inside smooth surfaces (ignoring intentional drawn outlines!)
+        if (gY < 20) {
+          const avg4 = 0.25 * (Y[idx - 1] + Y[idx + 1] + Y[idx - w] + Y[idx + w]);
+          interiorNoiseSum += Math.abs(v - avg4);
+          interiorCount++;
+        }
+
+        // Sharp dark line pixel next to bright/pastel fill
+        if (valleyScore[idx] > 48 && v < 145) {
+          crispInkOnBright++;
         }
         total++;
       }
     }
 
-    const flatRatio = flatCount / Math.max(1, total);
-    const inkStrokeRatio = darkInkStrokeCount / Math.max(1, total);
-    const textureLevel = microNoiseSum / Math.max(1, total);
+    const interiorNoise = interiorCount > 30 ? interiorNoiseSum / interiorCount : 9;
+    const veryFlatRatio = veryFlatCount / Math.max(1, total);
+    const brightRatio = brightCount / Math.max(1, total);
+    const inkRatioEst = crispInkOnBright / Math.max(1, total);
 
-    let kind, label;
-    if (flatRatio > 0.44 && inkStrokeRatio > 0.028 && textureLevel < 7.5) {
-      kind = "outlined";
-      label = "선화·일러스트 자동 감지";
-    } else if (flatRatio > 0.48 && textureLevel < 5.2) {
-      kind = "lineless";
-      label = "무테 일러스트 자동 감지";
-    } else {
-      kind = "photo";
-      label = "실사 사진 자동 감지";
-    }
+    // Illustrations/clipart/woodblocks have clean low-noise flat interiors OR bright pastel fills with crisp dark lines
+    const isIllustration =
+      (veryFlatRatio > 0.28 && interiorNoise < 2.25) ||
+      (brightRatio > 0.42 && inkRatioEst > 0.035 && interiorNoise < 2.6) ||
+      (veryFlatRatio > 0.45 && interiorNoise < 3.0);
 
-    return { kind, label, flatRatio, inkStrokeRatio, textureLevel };
+    const isLowResUpscaled = interiorNoise < 0.75 && veryFlatRatio > 0.45;
+
+    return {
+      kind: isIllustration ? "illustration" : "photo",
+      label: isIllustration ? "일러스트·선화 자동 감지" : "사진·명화 자동 감지",
+      isLowResUpscaled,
+      interiorNoise,
+      veryFlatRatio,
+      brightRatio,
+      inkRatioEst,
+    };
   }
 
-  /**
-   * Track 2: Multi-Channel Gradient + Strict 4-Direction Canny NMS -> EXACT 1px single contours!
-   */
   function multiChannelNMS(Y, C1, C2, w, h) {
     const len = w * h;
     const mag = new Float32Array(len);
@@ -288,12 +309,12 @@
         const gYy = (-Y[ym + x - 1] - 2 * Y[ym + x] - Y[ym + x + 1] + Y[yp + x - 1] + 2 * Y[yp + x] + Y[yp + x + 1]) * 0.25;
         const mY = Math.hypot(gYx, gYy);
 
-        const g1x = (-C1[ym + x - 1] + C1[ym + x + 1] - 2 * C1[y0 + x - 1] + 2 * C1[y0 + x + 1] - C1[yp + x - 1] + C1[yp + x + 1]) * 0.15;
-        const g1y = (-C1[ym + x - 1] - 2 * C1[ym + x] - C1[ym + x + 1] + C1[yp + x - 1] + 2 * C1[yp + x] + C1[yp + x + 1]) * 0.15;
+        const g1x = (-C1[ym + x - 1] + C1[ym + x + 1] - 2 * C1[y0 + x - 1] + 2 * C1[y0 + x + 1] - C1[yp + x - 1] + C1[yp + x + 1]) * 0.16;
+        const g1y = (-C1[ym + x - 1] - 2 * C1[ym + x] - C1[ym + x + 1] + C1[yp + x - 1] + 2 * C1[yp + x] + C1[yp + x + 1]) * 0.16;
         const m1 = Math.hypot(g1x, g1y);
 
-        const g2x = (-C2[ym + x - 1] + C2[ym + x + 1] - 2 * C2[y0 + x - 1] + 2 * C2[y0 + x + 1] - C2[yp + x - 1] + C2[yp + x + 1]) * 0.15;
-        const g2y = (-C2[ym + x - 1] - 2 * C2[ym + x] - C2[ym + x + 1] + C2[yp + x - 1] + 2 * C2[yp + x] + C2[yp + x + 1]) * 0.15;
+        const g2x = (-C2[ym + x - 1] + C2[ym + x + 1] - 2 * C2[y0 + x - 1] + 2 * C2[y0 + x + 1] - C2[yp + x - 1] + C2[yp + x + 1]) * 0.16;
+        const g2y = (-C2[ym + x - 1] - 2 * C2[ym + x] - C2[ym + x + 1] + C2[yp + x - 1] + 2 * C2[yp + x] + C2[yp + x + 1]) * 0.16;
         const m2 = Math.hypot(g2x, g2y);
 
         let m = mY, gx = gYx, gy = gYy;
@@ -368,8 +389,10 @@
     return out;
   }
 
-  function pruneSmallComponents(bin, w, h, minArea) {
-    if (minArea <= 1) return bin;
+  // Prune isolated tiny blobs on grayscale line buffer (preserves anti-aliasing on kept strokes!)
+  function pruneSmallComponentsGray(gray, w, h, minArea, inkCutoff) {
+    if (minArea <= 1) return gray;
+    const cutoff = inkCutoff || 210;
     const len = w * h;
     const visited = new Uint8Array(len);
     const queue = new Int32Array(len);
@@ -377,7 +400,7 @@
     const offsets = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
 
     for (let i = 0; i < len; i++) {
-      if (bin[i] >= 180 || visited[i]) continue;
+      if (gray[i] >= cutoff || visited[i]) continue;
       let head = 0, tail = 0, count = 0;
       visited[i] = 1;
       queue[tail++] = i;
@@ -394,7 +417,7 @@
         if (x === 0 || x === w - 1 || y === 0 || y === h - 1) continue;
         for (let k = 0; k < 8; k++) {
           const n = cur + offsets[k];
-          if (!visited[n] && bin[n] < 180) {
+          if (!visited[n] && gray[n] < cutoff) {
             visited[n] = 1;
             queue[tail++] = n;
           }
@@ -402,13 +425,13 @@
       }
 
       if (!keep) {
-        for (let k = 0; k < count; k++) bin[comp[k]] = 255;
+        for (let k = 0; k < count; k++) gray[comp[k]] = 255;
       }
     }
-    return bin;
+    return gray;
   }
 
-  function thickenLines(buf, w, h, steps) {
+  function thickenLinesGray(buf, w, h, steps) {
     const n = clamp(Math.round(steps), 0, 3);
     let cur = buf;
     for (let s = 0; s < n; s++) {
@@ -437,7 +460,20 @@
     return cur;
   }
 
-  // Ultra-clean subtle anti-aliasing that preserves 1px thin crispness
+  // Smooth ~1.7px pen reinforcement for 1px Canny NMS lines on real photos
+  function crossReinforce(bin, w, h) {
+    const out = new Uint8Array(bin);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        if (bin[idx] === 0) continue;
+        if (bin[idx - 1] === 0 || bin[idx - w] === 0) out[idx] = 0;
+      }
+    }
+    return out;
+  }
+
   function crispAntiAlias(bin, w, h) {
     const out = new Uint8Array(bin);
     for (let y = 1; y < h - 1; y++) {
@@ -445,14 +481,14 @@
       for (let x = 1; x < w - 1; x++) {
         const idx = row + x;
         if (bin[idx] === 0) {
-          out[idx] = 15;
+          out[idx] = 12;
         } else {
           let n4 = 0;
           if (bin[idx - 1] === 0) n4++;
           if (bin[idx + 1] === 0) n4++;
           if (bin[idx - w] === 0) n4++;
           if (bin[idx + w] === 0) n4++;
-          out[idx] = n4 >= 3 ? 130 : n4 === 2 ? 208 : 255;
+          out[idx] = n4 >= 3 ? 125 : n4 === 2 ? 205 : 255;
         }
       }
     }
@@ -475,111 +511,102 @@
     return floorThresh;
   }
 
-  // Gentle 4-neighbor cross reinforcement (turns 1px hairlines into crisp ~1.8px smooth pen strokes without bloating)
-  function crossReinforce(bin, w, h) {
-    const out = new Uint8Array(bin);
-    for (let y = 1; y < h - 1; y++) {
-      const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
-        const idx = row + x;
-        if (bin[idx] === 0) continue;
-        // Fill right & bottom neighbor of 1px strokes for clean, even pen weight
-        if (bin[idx - 1] === 0 || bin[idx - w] === 0) {
-          out[idx] = 0;
-        }
-      }
-    }
-    return out;
-  }
-
   function extractFromRgba(rgba, w, h, options) {
     const opts = options || {};
     const len = w * h;
-    const preset = opts.preset || "auto"; // "auto" | "simple" | "detail"
+    const preset = opts.preset || "auto";         // "auto" | "simple" | "detail"
+    const sourceType = opts.sourceType || "auto"; // "auto" | "illustration" | "photo"
     const fineShift = clamp(Number(opts.fineDetail) || 0, -35, 35);
     const extraClean = clamp(Number(opts.cleanLevel) || 0, 0, 3);
     const resScale = Math.max(w, h) / 1000;
 
     const { Y, C1, C2 } = extractChannels(rgba, w, h);
 
-    // Tight Gaussian Division (radius ~5.5px at 1000px) -> solid drawn lines while keeping dark hair/chalkboard white
-    const divRadius = Math.max(4, Math.round(5.6 * resScale));
-    const sketchScore = computeSketchDivision(Y, w, h, divRadius);
-    const analysis = classifyImage(Y, C1, C2, sketchScore, w, h);
+    // Multi-scale valley response: fine scale catches 1-2px eyes/letters, medium scale catches bold borders
+    const rFine = Math.max(2, Math.round(2.2 * resScale));
+    const rMed = Math.max(4, Math.round(5.4 * resScale));
+    const { score: valleyScore } = computeMultiScaleValley(Y, w, h, rFine, rMed);
+    const detected = classifyImage(Y, C1, C2, valleyScore, w, h);
+
+    const effectiveKind = sourceType === "auto" ? detected.kind : sourceType;
+    const effectiveLabel =
+      sourceType === "illustration"
+        ? "선화·일러스트 모드"
+        : sourceType === "photo"
+        ? "사진·명화 모드"
+        : detected.label;
 
     let lines;
 
-    if (analysis.kind === "outlined") {
-      // === MODE A: Outlined Illustration / Clipart / Webtoon ===
-      // If low-res upscaled clipart (very low micro-texture), apply 1px smooth pass to eliminate staircase beading!
-      const isLowResUpscaled = analysis.textureLevel < 1.6;
-      const Ywork = isLowResUpscaled ? gaussianBlur(Y, w, h, 1) : Y;
-      const scoreWork = isLowResUpscaled ? computeSketchDivision(Ywork, w, h, Math.max(5, Math.round(6.5 * resScale))) : sketchScore;
+    if (effectiveKind === "illustration") {
+      // === ILLUSTRATION / LINE-ART / CLIPART / WOODBLOCK MODE ===
+      // Smooth low-res upscaled screenshots by 1px to remove staircase beading
+      const useLowResSmooth = detected.isLowResUpscaled;
+      const Ywork = useLowResSmooth ? gaussianBlur(Y, w, h, 1) : Y;
+      const vScore = useLowResSmooth
+        ? computeMultiScaleValley(Ywork, w, h, Math.max(2, Math.round(2.5 * resScale)), Math.max(5, Math.round(6.2 * resScale))).score
+        : valleyScore;
 
       const shiftFactor = 1 - fineShift / 85;
-      const baseHi = isLowResUpscaled
-        ? (preset === "simple" ? 48 : preset === "detail" ? 28 : 36)
-        : (preset === "simple" ? 62 : preset === "detail" ? 34 : 46);
-      const hi = clamp(baseHi * shiftFactor, 18, 110);
-      const lo = hi * (isLowResUpscaled ? 0.42 : 0.52);
+      // Soft smoothstep anti-aliased ramp -> preserves EVERY 2x2 eye, tiny smile, Korean text, and petal!
+      const loRamp = clamp((preset === "simple" ? 30 : preset === "detail" ? 13 : 19) * shiftFactor, 8, 65);
+      const hiRamp = clamp((preset === "simple" ? 64 : preset === "detail" ? 36 : 46) * shiftFactor, loRamp + 12, 130);
 
-      // Track 1: Crisp single-line extraction of existing dark strokes
-      const track1 = hysteresisThreshold(scoreWork, w, h, hi, lo);
+      lines = new Uint8Array(len);
+      const drawnMaskRaw = new Uint8Array(len);
 
-      // Track 2: 1px NMS ONLY for lineless boundaries (white clouds, light pastel borders, chalk drawings)
+      for (let i = 0; i < len; i++) {
+        const s = vScore[i];
+        if (s <= loRamp) {
+          lines[i] = 255;
+        } else if (s >= hiRamp) {
+          lines[i] = 0;
+          drawnMaskRaw[i] = 1;
+        } else {
+          const t = smoothstep(loRamp, hiRamp, s);
+          const grayVal = Math.round(255 * (1 - t));
+          lines[i] = grayVal;
+          if (grayVal < 170) drawnMaskRaw[i] = 1;
+        }
+      }
+
+      // Track 2: 1px Color+Luminance NMS ONLY for pure lineless features (rainbow stripes, pastel clouds, white shapes)
       const sY = bilateral1D(Ywork, w, h, 2, 18);
       const sC1 = bilateral1D(C1, w, h, 2, 24);
       const sC2 = bilateral1D(C2, w, h, 2, 24);
       const nms = multiChannelNMS(sY, sC1, sC2, w, h);
 
-      const suppressR = Math.max(3, Math.round(4.2 * resScale));
-      const drawnMask = maxFilterMask(track1, w, h, suppressR);
+      // Suppress Track 2 near any Track 1 drawn stroke -> ZERO double-edges!
+      const suppressR = Math.max(3, Math.round(3.6 * resScale));
+      const drawnMask = dilateBinaryMask(drawnMaskRaw, w, h, suppressR);
       const cleanNms = new Float32Array(len);
       for (let i = 0; i < len; i++) {
         if (!drawnMask[i]) cleanNms[i] = nms[i];
       }
 
-      const edgeHi = clamp((preset === "simple" ? 38 : preset === "detail" ? 20 : 28) * shiftFactor, 12, 65);
+      const edgeHi = clamp((preset === "simple" ? 32 : preset === "detail" ? 15 : 22) * shiftFactor, 10, 58);
       const track2 = hysteresisThreshold(cleanNms, w, h, edgeHi, edgeHi * 0.52);
 
-      lines = new Uint8Array(len);
+      // Clean isolated tiny fragments ONLY on track2 (so we NEVER delete 2x2 eyes from track1!)
+      const t2MinArea = Math.round((preset === "simple" ? 18 : preset === "detail" ? 6 : 10) * (resScale * resScale));
+      pruneSmallComponentsGray(track2, w, h, t2MinArea, 180);
+
       for (let i = 0; i < len; i++) {
-        lines[i] = track1[i] === 0 || track2[i] === 0 ? 0 : 255;
+        if (track2[i] === 0 && lines[i] > 28) {
+          lines[i] = 28;
+        }
       }
 
-      const baseMinArea = preset === "simple" ? 18 : preset === "detail" ? 4 : 8;
-      const minArea = Math.round(baseMinArea * (resScale * resScale) * (1 + extraClean * 0.7));
-      lines = pruneSmallComponents(lines, w, h, minArea);
-
-    } else if (analysis.kind === "lineless") {
-      // === MODE B: Lineless Storybook / Watercolor / Flat Illustration ===
-      const bR = preset === "simple" ? 3 : 2;
-      const bSig = preset === "simple" ? 28 : preset === "detail" ? 16 : 22;
-      const sY = bilateral1D(Y, w, h, bR, bSig);
-      const sC1 = bilateral1D(C1, w, h, bR, bSig * 1.25);
-      const sC2 = bilateral1D(C2, w, h, bR, bSig * 1.25);
-
-      const nms = multiChannelNMS(sY, sC1, sC2, w, h);
-
-      let targetFrac = preset === "simple" ? 0.024 : preset === "detail" ? 0.056 : 0.038;
-      targetFrac = clamp(targetFrac + (fineShift / 100) * 0.045, 0.012, 0.1);
-      const nmsHi = computeAdaptiveThreshold(nms, targetFrac, 11, 45);
-      const track2 = hysteresisThreshold(nms, w, h, nmsHi, Math.max(6, nmsHi * 0.45));
-
-      const t1Hi = clamp((preset === "simple" ? 95 : preset === "detail" ? 58 : 74) * (1 - fineShift / 90), 38, 130);
-      const track1 = hysteresisThreshold(sketchScore, w, h, t1Hi, t1Hi * 0.55);
-
-      lines = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        lines[i] = track1[i] === 0 || track2[i] === 0 ? 0 : 255;
+      // On Track 1+2 combined, only prune tiny dust specks when requested (or single-pixel dust in simple mode)
+      // NEVER drop 2x2px eyes (area 4) in auto or detail mode!
+      const baseDust = preset === "simple" ? 6 : preset === "detail" ? 1 : 2;
+      const dustArea = baseDust + extraClean * 5;
+      if (dustArea > 1) {
+        pruneSmallComponentsGray(lines, w, h, dustArea, 195);
       }
-
-      const baseMinArea = preset === "simple" ? 22 : preset === "detail" ? 6 : 12;
-      const minArea = Math.round(baseMinArea * (resScale * resScale) * (1 + extraClean * 0.65));
-      lines = pruneSmallComponents(lines, w, h, minArea);
 
     } else {
-      // === MODE C: Real Photograph (Animals, People, Scenery, Architecture) ===
+      // === PHOTOGRAPH / OIL PAINTING MODE ===
       const bR = preset === "simple" ? 4 : preset === "detail" ? 2 : 3;
       const bSig = preset === "simple" ? 38 : preset === "detail" ? 22 : 29;
 
@@ -593,28 +620,25 @@
       let targetFrac = preset === "simple" ? 0.025 : preset === "detail" ? 0.062 : 0.044;
       targetFrac = clamp(targetFrac + (fineShift / 100) * 0.045, 0.012, 0.12);
       const hi = computeAdaptiveThreshold(nms, targetFrac, 12, 50);
-      const lo = Math.max(6, hi * 0.4);
+      const lo = Math.max(6, hi * 0.42);
 
-      lines = hysteresisThreshold(nms, w, h, hi, lo);
+      let bin = hysteresisThreshold(nms, w, h, hi, lo);
 
-      // Prune stray grass/foliage/fur fragments cleanly BEFORE reinforcing pen line
-      const baseMinArea = preset === "simple" ? 40 : preset === "detail" ? 12 : 24;
+      const baseMinArea = preset === "simple" ? 38 : preset === "detail" ? 10 : 22;
       const minArea = Math.round(baseMinArea * (resScale * resScale) * (1 + extraClean * 0.65));
-      lines = pruneSmallComponents(lines, w, h, minArea);
+      pruneSmallComponentsGray(bin, w, h, minArea, 180);
 
-      // Smooth ~1.8px pen reinforcement so 1px photo contours stay clearly visible when printed on A4
-      lines = crossReinforce(lines, w, h);
+      bin = crossReinforce(bin, w, h);
+      lines = crispAntiAlias(bin, w, h);
     }
 
     // Default thickness = 0 (최저: 가장 얇고 또렷한 선!)
     const thickness = clamp(opts.thickness != null ? Number(opts.thickness) : 0, 0, 3);
     if (thickness > 0) {
-      lines = thickenLines(lines, w, h, thickness);
+      lines = thickenLinesGray(lines, w, h, thickness);
     }
 
-    lines = crispAntiAlias(lines, w, h);
-
-    const darkness = clamp(Number(opts.lineDarkness) || 95, 40, 100) / 100;
+    const darkness = clamp(Number(opts.lineDarkness) || 96, 40, 100) / 100;
     const invert = Boolean(opts.invert);
     const outRgba = new Uint8ClampedArray(len * 4);
     let inkPixels = 0;
@@ -632,7 +656,9 @@
     return {
       rgba: outRgba,
       analysis: {
-        ...analysis,
+        ...detected,
+        kind: effectiveKind,
+        label: effectiveLabel,
         inkRatio: inkPixels / len,
       },
     };
@@ -655,7 +681,7 @@
   }
 
   function prepareSourceCanvas(img, rotationDeg, flipH, maxEdge) {
-    const cap = maxEdge || 1200;
+    const cap = maxEdge || 1350;
     const minTarget = 960;
     const rot = ((rotationDeg % 360) + 360) % 360;
     const swapped = rot === 90 || rot === 270;
