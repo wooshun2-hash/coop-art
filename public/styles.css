@@ -495,6 +495,21 @@ a {
   background: var(--pri-soft);
 }
 
+.zoom-control-wide {
+  flex: 1;
+  height: 34px;
+}
+
+.zoom-control-wide .zoom-btn {
+  width: 40px;
+  font-size: 16px;
+}
+
+.zoom-control-wide .zoom-val {
+  flex: 1;
+  font-size: 13px;
+}
+
 /* Canvas Viewport */
 .canvas-shell {
   position: relative;
@@ -549,9 +564,20 @@ a {
 }
 
 .empty-state p {
-  margin: 0 0 22px;
+  margin: 0 0 14px;
   color: var(--ink-2);
   font-size: 14px;
+  word-break: keep-all;
+}
+
+.empty-state p.empty-tip {
+  margin: 0 0 20px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--pri-soft);
+  color: var(--pri);
+  font-size: 13px;
+  line-height: 1.5;
   word-break: keep-all;
 }
 
